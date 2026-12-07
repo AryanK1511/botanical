@@ -3661,6 +3661,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "filmcraft-vcs"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "craft-docpath",
+ "filmcraft-format",
+ "filmcraft-media",
+ "filmcraft-project",
+ "filmcraft-time",
+ "flate2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"

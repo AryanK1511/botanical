@@ -1,0 +1,28 @@
+[package]
+name = "filmcraft-vcs"
+description = "Local checkpoints, branches, worktrees, and generated-file cache for Botanical"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+filmcraft-project = { workspace = true }
+filmcraft-format = { workspace = true }
+chrono = { workspace = true, features = ["serde"] }
+serde = { workspace = true }
+thiserror = { workspace = true }
+sha2 = "0.10"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+filmcraft-media = { workspace = true }
+craft-docpath = { workspace = true }
+serde_json = { workspace = true }
+tempfile = "3.27"
+
+[dev-dependencies]
+filmcraft-time = { workspace = true }

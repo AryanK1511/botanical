@@ -111,6 +111,24 @@ A file with a `schema_version` newer than the build supports is **refused**, not
 
 Reading it partially and saving it back would silently drop whatever the newer version added.
 
+## Local project history
+
+The native [`filmcraft-vcs` crate](../crates/vcs/src/lib.rs) stores checkpoints, branches,
+and active worktrees in a local repository. Import reads `.botproj` and legacy `.fcproj`
+files and preserves the editor view separately from history. Worktree saves use explicit
+revision tokens so a stale editor or agent cannot overwrite a newer save.
+
+Small generated media such as voiceovers and pasted stills can travel with the repository.
+Original footage remains linked in place. An export can link to the repository's cached
+files or copy them beside the exported `.botproj`. Each generated file has a default
+64 MiB cache limit. Cached files with no checkpoint or saved worktree reference are
+eligible for garbage collection.
+
+The library uses OS file locks and atomic file replacement on local filesystems.
+An attached checkpoint publishes at the branch ref update. The next worktree access
+finishes any interrupted metadata or project-file update. Use the library's worktree API
+to save edits with the revision token returned when the project was loaded.
+
 ## Developer project-folder converter
 
 Use the native `project_folder` example to split a saved project into a new directory or
