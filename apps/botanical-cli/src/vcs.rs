@@ -11,7 +11,9 @@ pub(crate) async fn dispatch(a: &Args, command: &str) {
     check_args(a, command);
     let (id, mut params) = mapping(a, command);
     for (option, key) in [("--repo", "repo"), ("--worktree", "worktree"), ("--message", "message"), ("--author", "author")] {
-        if let Some(value) = a.opt(option) {
+        if let Some(value) = a.opt(option)
+            && params[key].is_null()
+        {
             params[key] = json!(value);
         }
     }
@@ -143,7 +145,10 @@ fn mapping(a: &Args, command: &str) -> (&'static str, Value) {
                 json!({"id":pos(2, "worktree add <id>"), "branch":a.opt("--branch"), "rev":a.opt("--rev"), "createBranch":a.opt("--create-branch")}),
             ),
             "remove" => ("vcs.worktree.remove", json!({"id":pos(2, "worktree remove <id>"), "force":force})),
-            "switch" => ("vcs.switch", json!({"branch":pos(2, "worktree switch <ref>"), "detach":a.flag("--detach"), "force":force})),
+            "switch" if a.flag("--detach") || a.opt("--rev").is_some() => {
+                ("vcs.switch", json!({"rev":a.opt("--rev").unwrap_or_else(|| pos(2, "worktree switch <ref> --detach")), "detach":true, "force":force}))
+            }
+            "switch" => ("vcs.open", json!({"worktree":pos(2, "worktree switch <id>"), "force":force})),
             other => usage(format!("unknown worktree action {other:?}")),
         },
         "diff" => (

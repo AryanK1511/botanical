@@ -292,11 +292,10 @@ pub(super) fn run(session: &mut Session, command: &str, params: &Value) -> Resul
             let at = reference(string(params, "at").unwrap_or("HEAD"))?;
             if flag(params, "switch") {
                 require_saved(session, &repo, &id, false)?;
-            }
-            repo.create_branch(name, at)?;
-            if flag(params, "switch") {
-                repo.switch_branch(&id, name, false)?;
+                repo.create_branch_and_switch(&id, name, at)?;
                 reload(session, &repo, &id)?;
+            } else {
+                repo.create_branch(name, at)?;
             }
             Ok(json!({"name":name,"commit":at}))
         }
@@ -328,11 +327,11 @@ pub(super) fn run(session: &mut Session, command: &str, params: &Value) -> Resul
         }
         "worktree.add" => {
             let name = required(params, "id")?;
-            filmcraft_vcs::validate_worktree_id(name)?;
-            let head = if let Some(branch) = string(params, "createBranch") {
-                repo.create_branch(branch, reference(string(params, "rev").unwrap_or("HEAD"))?)?;
-                WorktreeHead::Attached { branch: branch.into() }
-            } else if let Some(branch) = string(params, "branch") {
+            if let Some(branch) = string(params, "createBranch") {
+                let at = reference(string(params, "rev").unwrap_or("HEAD"))?;
+                return Ok(json!(repo.create_worktree_on_new_branch(name, branch, at)?));
+            }
+            let head = if let Some(branch) = string(params, "branch") {
                 WorktreeHead::Attached { branch: branch.into() }
             } else {
                 WorktreeHead::Detached { commit: reference(string(params, "rev").unwrap_or("HEAD"))? }

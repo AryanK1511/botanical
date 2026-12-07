@@ -229,16 +229,22 @@ impl Repository {
     }
 
     pub fn create_branch(&self, name: &str, target: CommitId) -> Result<()> {
-        validate_branch_name(name)?;
         let _guard = self.lock()?;
+        let heads = self.heads_with_new_branch(name, target)?;
+        self.read_commit(target)?;
+        self.write_heads(&heads)
+    }
+
+    /// Prepare a new ref while the caller holds the repository lock.
+    pub(crate) fn heads_with_new_branch(&self, name: &str, target: CommitId) -> Result<Heads> {
+        validate_branch_name(name)?;
         let mut heads = self.heads()?;
         if heads.contains_key(name) {
             return Err(exists("branch", name));
         }
-        self.finish_renames_using(name)?;
-        self.read_commit(target)?;
+        self.finish_branch_updates_using(name)?;
         heads.insert(name.into(), target);
-        self.write_heads(&heads)
+        Ok(heads)
     }
 
     pub fn delete_branch(&self, name: &str, force: bool) -> Result<()> {
@@ -267,7 +273,7 @@ impl Repository {
         if heads.contains_key(new) {
             return Err(exists("branch", new));
         }
-        self.finish_renames_using(new)?;
+        self.finish_branch_updates_using(new)?;
         let worktrees = self.branch_owners()?;
         let locked_worktree = if let Some(id) = worktrees.get(old) {
             let worktree = self.lock_worktree(id)?;

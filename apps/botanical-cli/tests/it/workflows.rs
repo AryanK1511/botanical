@@ -559,6 +559,42 @@ fn checkpoint_commands_resolve_a_playable_merge_across_cli_processes() {
 }
 
 #[test]
+fn worktree_switch_opens_an_existing_worktree_without_changing_its_branch() {
+    let scratch = Scratch::new("switch-worktree");
+    let repo = scratch.path("history");
+    let run = |args: &[&str]| {
+        let output = crate::filmcraft_command().args(["--repo", &repo]).args(args).output().unwrap();
+        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    run(&["init", &repo]);
+    let detached = run(&["worktree", "add", "review"]);
+    let opened = run(&["--worktree", "main", "worktree", "switch", "review"]);
+    assert_eq!(opened["worktree"], "review");
+    assert_eq!(opened["workingRevision"], detached["working_revision"]);
+    let after = run(&["--worktree", "review", "status"]);
+    assert_eq!(after["head"], detached["head"]);
+}
+
+#[test]
+fn rejected_worktree_operations_leave_branch_names_available_for_retry() {
+    let scratch = Scratch::new("branch-retry");
+    let repo = scratch.path("history");
+    let run = |args: &[&str], expected| {
+        let output = crate::filmcraft_command().args(["--repo", &repo]).args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(expected), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    };
+    run(&["init", &repo], 0);
+    run(&["worktree", "add", "main", "--create-branch", "review"], 1);
+    run(&["worktree", "add", "review", "--create-branch", "review"], 0);
+
+    run(&["--save", "exec", "project.setNotes", "text=Keep this edit"], 0);
+    run(&["branch", "create", "another-cut", "--switch"], 1);
+    run(&["commit", "-m", "Keep the original edit"], 0);
+    run(&["branch", "create", "another-cut", "--switch"], 0);
+}
+
+#[test]
 fn mcp_requires_both_roots_and_refuses_a_repository_outside_them() {
     let scratch = Scratch::new("vcs-roots");
     assert_eq!(crate::filmcraft_command().arg("mcp").output().unwrap().status.code(), Some(2));

@@ -14,10 +14,11 @@ The examples below use the current folder for both roots.
 
 | Mode | Command | What it drives |
 |---|---|---|
-| Headless | `botanical-cli mcp --demo` or `--project p.fcproj` (neither = empty project) | an in-process engine session, no window |
-| Bridge | `botanical-cli mcp --bridge 127.0.0.1:9886` | the running desktop app started with `botanical --control 9886` |
+| Headless | `botanical-cli mcp --demo --automation-read-root . --automation-write-root .` | an in-process engine session, no window |
+| Bridge | `botanical-cli mcp --bridge 127.0.0.1:9886 --automation-read-root . --automation-write-root .` | the running desktop app started with `botanical --control 9886` |
 
-Headless mode also takes `--repo` and `--worktree` for checkpoint editing. To load user presets,
+In headless mode, use `--project p.botproj` to open a file, `--repo` and `--worktree` for
+checkpoint editing, or omit these options and `--demo` to start an empty project. To load user presets,
 pass `--data-dir DIR` inside both roots. The server uses built-in presets by default. Unknown
 startup options exit with status 2.
 
@@ -112,6 +113,10 @@ Typical loop: `project_inspect` / `sequence_inspect` → get ids → `command_ru
 `--repo <directory>` to select a repository and `--worktree <id>` to select a worktree. The
 default worktree is `main`. Running inside `worktrees/<id>` selects that worktree.
 `--project` can also open a repository directory or its working `project.botproj`.
+`worktree switch <id>` opens an existing worktree in the current session, including a
+desktop session selected with `--bridge`. Each new headless CLI invocation selects its
+worktree independently. Use `branch switch <name>` to switch the branch of a worktree,
+or `worktree switch <ref> --detach` to check out a checkpoint there.
 
 ```sh
 botanical-cli init ./edit-history --from ./rough-cut.botproj

@@ -6,7 +6,7 @@ use filmcraft_media::{
 };
 use filmcraft_project::{ItemKind, Label, MediaClip, MediaRef};
 
-use super::{CommitStage, Repository};
+use super::{CommitStage, Publication, Repository};
 use crate::{CommitOptions, InitOptions, SaveOptions, VcsError, WorktreeHead};
 
 #[test]
@@ -121,6 +121,23 @@ fn reusing_branch_names_finishes_interrupted_renames_first() {
         assert_eq!(repo.worktree_status("main").unwrap().head, WorktreeHead::Attached { branch: attached.into() });
         assert!(repo.verify().is_ok());
     }
+}
+
+#[test]
+fn branch_creation_does_not_publish_an_interrupted_checkout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, root) = Repository::init(tmp.path().join("history"), &filmcraft_project::Project::new("Initial"), InitOptions::default()).unwrap();
+    {
+        let _repo_lock = repo.lock().unwrap();
+        let worktree = repo.lock_worktree("main").unwrap();
+        let head = WorktreeHead::Attached { branch: "review".into() };
+        let publication = Publication::Branch { branch: "review".into(), target: root.id, renamed_from: None };
+        repo.prepare_reset(&worktree, worktree.meta().unwrap(), head, root.id, publication).unwrap();
+    }
+
+    repo.create_branch("review", root.id).unwrap();
+    assert_eq!(repo.worktree_status("main").unwrap().head, WorktreeHead::Attached { branch: "main".into() });
+    assert!(repo.verify().is_ok());
 }
 
 fn commit_named(repo: &Repository, worktree: &str, name: &str) -> crate::Commit {

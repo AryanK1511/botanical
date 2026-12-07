@@ -35,6 +35,22 @@ impl Repository {
         self.install_worktree(id, head, &self.read_commit(target)?, None)
     }
 
+    pub fn create_worktree_on_new_branch(&self, id: &str, branch: &str, target: CommitId) -> Result<WorktreeMeta> {
+        validate_worktree_id(id)?;
+        let _repo = self.lock()?;
+        let mut heads = self.heads_with_new_branch(branch, target)?;
+        let head = WorktreeHead::Attached { branch: branch.into() };
+        let (staged, meta) = self.stage_worktree(id, head, &self.read_commit(target)?, None)?;
+        self.write_heads(&heads)?;
+        if let Err(error) = fs::rename(staged.path(), self.worktrees_dir().join(id)) {
+            heads.remove(branch);
+            self.write_heads(&heads)?;
+            return Err(error.into());
+        }
+        sync_dir(&self.worktrees_dir())?;
+        Ok(meta)
+    }
+
     pub fn list_worktrees(&self) -> Result<Vec<WorktreeMeta>> {
         let _repo = self.lock()?;
         self.registered_worktrees()
@@ -389,6 +405,20 @@ impl Repository {
         self.checkout(id, WorktreeHead::Attached { branch: branch.into() }, force)
     }
 
+    pub fn create_branch_and_switch(&self, id: &str, branch: &str, target: CommitId) -> Result<WorktreeMeta> {
+        let _repo = self.lock()?;
+        let heads = self.heads_with_new_branch(branch, target)?;
+        let worktree = self.lock_worktree(id)?;
+        worktree.require_no_merge()?;
+        require_clean(&self.status_locked(&worktree)?)?;
+        let head = WorktreeHead::Attached { branch: branch.into() };
+        let publication = Publication::Branch { branch: branch.into(), target, renamed_from: None };
+        let meta = self.prepare_reset(&worktree, worktree.meta()?, head, target, publication)?;
+        self.write_heads(&heads)?;
+        worktree.recover()?;
+        Ok(meta)
+    }
+
     pub fn checkout_commit(&self, id: &str, commit: CommitId, force: bool) -> Result<WorktreeMeta> {
         self.checkout(id, WorktreeHead::Detached { commit }, force)
     }
@@ -416,14 +446,26 @@ impl Repository {
         self.reset_worktree(&worktree, worktree.meta()?, head, target)
     }
 
-    fn reset_worktree(&self, worktree: &LockedWorktree<'_>, mut meta: WorktreeMeta, head: WorktreeHead, target: CommitId) -> Result<WorktreeMeta> {
+    fn reset_worktree(&self, worktree: &LockedWorktree<'_>, meta: WorktreeMeta, head: WorktreeHead, target: CommitId) -> Result<WorktreeMeta> {
+        let meta = self.prepare_reset(worktree, meta, head, target, Publication::Worktree)?;
+        worktree.recover()?;
+        Ok(meta)
+    }
+
+    fn prepare_reset(
+        &self,
+        worktree: &LockedWorktree<'_>,
+        mut meta: WorktreeMeta,
+        head: WorktreeHead,
+        target: CommitId,
+        publication: Publication,
+    ) -> Result<WorktreeMeta> {
         let bytes = self.materialize(&self.read_commit(target)?, &worktree.document())?;
         meta.head = head;
         meta.base_commit = target;
         meta.working_revision = revision(&bytes);
         meta.updated_at = now();
-        worktree.prepare(&meta, Some(&bytes), Publication::Worktree)?;
-        worktree.recover()?;
+        worktree.prepare(&meta, Some(&bytes), publication)?;
         Ok(meta)
     }
 
@@ -494,6 +536,13 @@ impl Repository {
     }
 
     pub(crate) fn install_worktree(&self, id: &str, head: WorktreeHead, commit: &Commit, view: Option<&ProjectView>) -> Result<WorktreeMeta> {
+        let (staged, meta) = self.stage_worktree(id, head, commit, view)?;
+        fs::rename(staged.path(), self.worktrees_dir().join(id))?;
+        sync_dir(&self.worktrees_dir())?;
+        Ok(meta)
+    }
+
+    fn stage_worktree(&self, id: &str, head: WorktreeHead, commit: &Commit, view: Option<&ProjectView>) -> Result<(tempfile::TempDir, WorktreeMeta)> {
         let dir = self.worktrees_dir().join(id);
         match fs::symlink_metadata(&dir) {
             Ok(_) => return Err(exists("worktree", id)),
@@ -522,9 +571,7 @@ impl Repository {
             write_json(&staged.path().join("view.json"), view)?;
         }
         ensure_dir(&staged.path().join("generated"))?;
-        fs::rename(staged.path(), &dir)?;
-        sync_dir(&self.worktrees_dir())?;
-        Ok(meta)
+        Ok((staged, meta))
     }
 
     fn materialize(&self, commit: &Commit, doc: &Path) -> Result<Vec<u8>> {
@@ -558,14 +605,13 @@ impl Repository {
         Ok(ids)
     }
 
-    // A restarted rename must finish while its branch names still identify the publication.
-    // Before creating either name, settle any previous rename that used that name.
-    pub(crate) fn finish_renames_using(&self, name: &str) -> Result<()> {
+    // Settle a pending checkout or rename before its branch name can identify a different update.
+    pub(crate) fn finish_branch_updates_using(&self, name: &str) -> Result<()> {
         for id in self.worktree_ids()? {
             let path = self.worktrees_dir().join(&id).join(".pending.json");
             if let Some(pending) = optional(read_json::<Pending>(&path))?
-                && let Publication::Branch { branch, renamed_from: Some(old), .. } = pending.publication
-                && (branch == name || old == name)
+                && let Publication::Branch { branch, renamed_from, .. } = pending.publication
+                && (branch == name || renamed_from.as_deref() == Some(name))
             {
                 self.lock_worktree(&id)?;
             }
@@ -853,8 +899,8 @@ fn require_clean(status: &WorktreeStatus) -> Result<()> {
 }
 
 // The journal is published only after the replacement project is durable. A worktree-only
-// change commits at journal publication. An attached checkpoint or rename commits at refs
-// publication. Recovery can then finish under either the worktree lock or both locks.
+// change commits at journal publication. An attached checkpoint, new branch checkout, or rename
+// commits at refs publication. Recovery can then finish under either the worktree lock or both locks.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Pending {
