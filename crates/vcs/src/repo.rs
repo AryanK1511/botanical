@@ -236,6 +236,52 @@ impl Repository {
         self.read_commit_project(&self.read_commit(id)?)
     }
 
+    /// Compare two checkpoints using repository-relative media paths.
+    pub fn diff_commits(&self, old: CommitId, new: CommitId, opts: &crate::DiffOptions) -> Result<crate::ProjectDiff> {
+        let (old, new) = {
+            let _repo = self.lock()?;
+            (self.read_commit_project(&self.read_commit(old)?)?, self.read_commit_project(&self.read_commit(new)?)?)
+        };
+        Ok(crate::diff_projects(&old, &new, opts))
+    }
+
+    /// Compare a worktree with its current HEAD.
+    pub fn diff_worktree(&self, id: &str, opts: &crate::DiffOptions) -> Result<crate::ProjectDiff> {
+        let (head, working) = {
+            let _repo = self.lock()?;
+            let worktree = self.lock_worktree(id)?;
+            let meta = worktree.meta()?;
+            let head = self.read_commit_project(&self.read_commit(self.resolve_head(&meta.head)?)?)?;
+            let mut working = worktree.working(&meta)?;
+            rebase_media_paths(&mut working, &worktree.document(), &self.document())?;
+            (head, working)
+        };
+        Ok(crate::diff_projects(&head, &working, opts))
+    }
+
+    /// Preview a merge with all media paths anchored at the repository root.
+    pub fn merge_commits(&self, ours: CommitId, theirs: CommitId, opts: &crate::ProjectMergeOptions) -> Result<(CommitId, crate::ProjectMergeResult)> {
+        let _repo = self.lock()?;
+        let base = self.require_merge_base(ours, theirs)?;
+        let result = self.combine_commits(base, ours, theirs, opts)?;
+        Ok((base, result))
+    }
+
+    pub(crate) fn require_merge_base(&self, ours: CommitId, theirs: CommitId) -> Result<CommitId> {
+        self.merge_base_locked(ours, theirs)?.ok_or_else(|| VcsError::NoCommonAncestor { ours: ours.to_string(), theirs: theirs.to_string() })
+    }
+
+    pub(crate) fn combine_commits(
+        &self,
+        base: CommitId,
+        ours: CommitId,
+        theirs: CommitId,
+        opts: &crate::ProjectMergeOptions,
+    ) -> Result<crate::ProjectMergeResult> {
+        let [base, ours, theirs] = [base, ours, theirs].map(|id| self.read_commit_project(&self.read_commit(id)?));
+        crate::merge_projects(&base?, &ours?, &theirs?, opts)
+    }
+
     /// Walk all parents, newest first. Ties are ordered by commit ID.
     pub fn log(&self, start: CommitId, limit: Option<usize>) -> Result<Vec<Commit>> {
         let _guard = self.lock()?;
@@ -249,6 +295,10 @@ impl Repository {
     /// ancestors, prefer the newest timestamp, then the commit ID for a repeatable result.
     pub fn merge_base(&self, a: CommitId, b: CommitId) -> Result<Option<CommitId>> {
         let _guard = self.lock()?;
+        self.merge_base_locked(a, b)
+    }
+
+    pub(crate) fn merge_base_locked(&self, a: CommitId, b: CommitId) -> Result<Option<CommitId>> {
         let a_commits = self.ancestors([a])?;
         let b_commits = self.ancestors([b])?;
         let common: BTreeSet<_> = a_commits.keys().filter(|id| b_commits.contains_key(id)).copied().collect();

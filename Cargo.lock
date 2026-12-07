@@ -3666,9 +3666,12 @@ version = "0.0.0"
 dependencies = [
  "chrono",
  "craft-docpath",
+ "craft-png",
+ "filmcraft-edit",
  "filmcraft-format",
  "filmcraft-media",
  "filmcraft-project",
+ "filmcraft-render",
  "filmcraft-time",
  "flate2",
  "serde",

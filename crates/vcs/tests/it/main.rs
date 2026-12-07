@@ -1,7 +1,11 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 mod artifacts_and_gc;
+mod diff_engine;
+mod diff_previews;
 mod history_and_branches;
+mod merge_engine;
+mod merge_repository;
 mod worktrees_and_safe_saves;
 
 use filmcraft_media::{MediaInfo, MediaKind};

@@ -32,6 +32,12 @@ pub enum VcsError {
     UnmergedBranch { branch: String },
     #[error("artifact {path:?} is {size} bytes, over the {limit} byte limit")]
     ArtifactTooLarge { path: String, size: u64, limit: u64 },
+    #[error("commits {ours} and {theirs} share no common starting checkpoint")]
+    NoCommonAncestor { ours: String, theirs: String },
+    #[error("merge: {detail}")]
+    Merge { detail: String },
+    #[error("diff preview: {detail}")]
+    Preview { detail: String },
     #[error("corrupt history: {detail}")]
     Corrupt { detail: String },
     #[error("invalid path: {detail}")]

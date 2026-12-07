@@ -12,6 +12,10 @@ workspace = true
 [dependencies]
 filmcraft-project = { workspace = true }
 filmcraft-format = { workspace = true }
+filmcraft-time = { workspace = true }
+filmcraft-render = { workspace = true }
+craft-png = { workspace = true }
+serde_json = { workspace = true }
 chrono = { workspace = true, features = ["serde"] }
 serde = { workspace = true }
 thiserror = { workspace = true }
@@ -21,8 +25,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 filmcraft-media = { workspace = true }
 craft-docpath = { workspace = true }
-serde_json = { workspace = true }
 tempfile = "3.27"
 
 [dev-dependencies]
-filmcraft-time = { workspace = true }
+filmcraft-edit = { workspace = true }

@@ -66,6 +66,7 @@ fn generated_artifacts_deduplicate_and_move_with_the_repo_or_copied_export() {
     let (working, _, _) = repo.load_working("main").unwrap();
     let work_doc = repo.root().join("worktrees/main/project.botproj");
     assert!(media_path(&working, voice).starts_with("../../artifacts/"));
+    assert!(repo.diff_worktree("main", &Default::default()).unwrap().is_empty());
     let resolved = craft_docpath::resolve_absolute(media_path(&working, voice), Some(&work_doc)).unwrap();
     let decoded = WavSource::parse("Cached voiceover", Arc::from(fs::read(resolved).unwrap())).unwrap();
     assert!(decoded.info().has_audio());

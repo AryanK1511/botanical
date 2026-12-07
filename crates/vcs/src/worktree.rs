@@ -9,8 +9,8 @@ use filmcraft_project::{EntityUid, Project, ProjectView};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Commit, CommitId, CommitOptions, ObjectId, Result, RevisionId, SaveOptions, SnapshotId, VcsError, WorktreeHead, WorktreeMeta, WorktreeStatus,
-    encode_snapshot,
+    ArtifactPolicy, Commit, CommitId, CommitOptions, MergeOptions, MergeOutcome, MergeSource, ObjectId, Result, RevisionId, SaveOptions, SnapshotId, VcsError,
+    WorktreeHead, WorktreeMeta, WorktreeStatus, encode_snapshot,
     error::corrupt,
     paths::rebase_media_paths,
     repo::{Heads, Repository, branch_tip, checkpoint},
@@ -106,8 +106,8 @@ impl Repository {
     fn commit_observed(&self, id: &str, opts: CommitOptions, observe: &mut impl FnMut(CommitStage)) -> Result<Commit> {
         let _repo = self.lock()?;
         let worktree = self.lock_worktree(id)?;
-        let mut meta = worktree.meta()?;
-        let mut heads = self.heads()?;
+        let meta = worktree.meta()?;
+        let heads = self.heads()?;
         let head = resolve_head(&heads, &meta.head)?;
         if let Some(expected) = opts.expected_revision {
             check_revision(expected, meta.working_revision)?;
@@ -133,30 +133,78 @@ impl Repository {
         observe(CommitStage::CommitWritten);
         rebase_media_paths(&mut project, &self.document(), &worktree.document())?;
         let bytes = working_bytes(&project)?;
-        let updated_revision = revision(&bytes);
-        let updated_project = (updated_revision != meta.working_revision).then_some(bytes.as_slice());
-        let publication = match &mut meta.head {
-            WorktreeHead::Attached { branch } => {
-                heads.insert(branch.clone(), commit.id);
-                Publication::Branch { branch: branch.clone(), target: commit.id, renamed_from: None }
-            }
-            WorktreeHead::Detached { commit: head } => {
-                *head = commit.id;
-                Publication::Worktree
-            }
-        };
-        meta.base_commit = commit.id;
-        meta.working_revision = updated_revision;
-        meta.updated_at = now();
-
-        let update_refs = matches!(publication, Publication::Branch { .. });
-        worktree.prepare_observed(&meta, updated_project, publication, observe)?;
-        if update_refs {
-            self.write_heads(&heads)?;
-            observe(CommitStage::RefPublished);
-        }
-        worktree.recover_observed(observe)?;
+        worktree.publish_checkpoint(meta, heads, commit.id, &bytes, observe)?;
         Ok(commit)
+    }
+
+    /// Merge into a clean worktree. A conflicted preview leaves both HEAD and the project alone.
+    pub fn merge_into_worktree(&self, id: &str, source: MergeSource, opts: MergeOptions) -> Result<MergeOutcome> {
+        let _repo = self.lock()?;
+        let worktree = self.lock_worktree(id)?;
+        let mut meta = worktree.meta()?;
+        let heads = self.heads()?;
+        let ours = resolve_head(&heads, &meta.head)?;
+        if let Some(expected) = opts.expected_head {
+            check_head(expected, ours)?;
+        }
+        if let Some(expected) = opts.expected_revision {
+            check_revision(expected, meta.working_revision)?;
+        }
+        require_clean(&self.status_locked(&worktree)?)?;
+        check_head(meta.base_commit, ours)?;
+        let theirs = match source {
+            MergeSource::Branch(branch) => {
+                validate_branch_name(&branch)?;
+                branch_tip(&heads, &branch)?
+            }
+            MergeSource::Commit(commit) => commit,
+        };
+        let base = self.require_merge_base(ours, theirs)?;
+        if base == theirs {
+            return Ok(MergeOutcome::AlreadyUpToDate { head: ours });
+        }
+        if base == ours && opts.allow_fast_forward {
+            let bytes = self.materialize(&self.read_commit(theirs)?, &worktree.document())?;
+            worktree.publish_checkpoint(meta, heads, theirs, &bytes, &mut |_| {})?;
+            return Ok(MergeOutcome::FastForward { from: ours, to: theirs });
+        }
+        let result = self.combine_commits(base, ours, theirs, &opts.project)?;
+        let crate::ProjectMergeResult { mut project, conflicts, stats, warnings } = result;
+        if !conflicts.is_empty() {
+            return Ok(MergeOutcome::Conflicts { base, ours, theirs, project: Box::new(project), conflicts, stats, warnings });
+        }
+        let commit = if opts.auto_commit {
+            let [our_commit, their_commit] = [self.read_commit(ours)?, self.read_commit(theirs)?];
+            // Keep original metadata for either branch's cache entry, selected by the path
+            // in the merged project. The collector verifies every referenced artifact.
+            let mut previous = their_commit.payload.artifacts;
+            for (uid, record) in our_commit.payload.artifacts {
+                let selected = project.items.values().find(|item| item.uid == Some(uid)).and_then(|item| item.as_media());
+                if selected.is_some_and(|media| matches!(&media.media, filmcraft_project::MediaRef::File { path } if path == &crate::paths::artifact_rel_path(record.id, &record.ext))) {
+                    previous.insert(uid, record);
+                }
+            }
+            let policy = ArtifactPolicy { cache_narrations: false, cache_generated: false, ..Default::default() };
+            let artifacts = self.collect_artifacts(&mut project, None, &previous, &BTreeSet::new(), policy)?;
+            let (snapshot, bytes) = encode_snapshot(&project)?;
+            self.write_snapshot(snapshot, &bytes)?;
+            let commit = self.write_commit(checkpoint(snapshot, vec![ours, theirs], artifacts, opts.author, opts.message))?;
+            rebase_media_paths(&mut project, &self.document(), &worktree.document())?;
+            worktree.publish_checkpoint(meta, heads, commit.id, &working_bytes(&project)?, &mut |_| {})?;
+            Some(commit.id)
+        } else {
+            for (id, ext) in self.project_artifacts(&project, &self.document()) {
+                self.verify_artifact(id, &ext)?;
+            }
+            rebase_media_paths(&mut project, &self.document(), &worktree.document())?;
+            let bytes = working_bytes(&project)?;
+            meta.working_revision = revision(&bytes);
+            meta.updated_at = now();
+            worktree.prepare(&meta, Some(&bytes), Publication::Worktree)?;
+            worktree.recover()?;
+            None
+        };
+        Ok(MergeOutcome::Merged { base, ours, theirs, commit, stats, warnings })
     }
 
     pub fn switch_branch(&self, id: &str, branch: &str, force: bool) -> Result<WorktreeMeta> {
@@ -404,6 +452,38 @@ impl LockedWorktree<'_> {
             return Err(corrupt(format!("worktree {:?} project revision does not match its metadata", self.id)));
         }
         Ok(bytes)
+    }
+
+    fn publish_checkpoint(
+        &self,
+        mut meta: WorktreeMeta,
+        mut heads: Heads,
+        target: CommitId,
+        bytes: &[u8],
+        observe: &mut impl FnMut(CommitStage),
+    ) -> Result<()> {
+        let updated_revision = revision(bytes);
+        let updated_project = (updated_revision != meta.working_revision).then_some(bytes);
+        let publication = match &mut meta.head {
+            WorktreeHead::Attached { branch } => {
+                heads.insert(branch.clone(), target);
+                Publication::Branch { branch: branch.clone(), target, renamed_from: None }
+            }
+            WorktreeHead::Detached { commit } => {
+                *commit = target;
+                Publication::Worktree
+            }
+        };
+        meta.base_commit = target;
+        meta.working_revision = updated_revision;
+        meta.updated_at = now();
+        let update_refs = matches!(publication, Publication::Branch { .. });
+        self.prepare_observed(&meta, updated_project, publication, observe)?;
+        if update_refs {
+            self.repo.write_heads(&heads)?;
+            observe(CommitStage::RefPublished);
+        }
+        self.recover_observed(observe)
     }
 
     pub(crate) fn prepare_rename(&self, branch: &str, target: CommitId) -> Result<()> {

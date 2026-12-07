@@ -92,6 +92,7 @@ const SAME_LAYER: &[(&str, &str)] = &[
     ("playback", "gpu"),
     ("export", "render"),
     ("vcs", "format"),
+    ("vcs", "render"),
     ("scopes", "gpu"),
     ("gpu", "render"),
     ("cli", "botanical"),

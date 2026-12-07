@@ -2,6 +2,10 @@
 //! Filesystem repositories require native file locking and atomic local filesystem operations.
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable))]
 
+pub mod diff;
+pub mod merge;
+pub mod preview;
+
 mod error;
 mod id;
 mod model;
@@ -20,6 +24,13 @@ mod repo;
 mod store;
 #[cfg(not(target_arch = "wasm32"))]
 mod worktree;
+
+pub use diff::{DiffOptions, ProjectDiff, diff_projects};
+pub use merge::{
+    ConflictKind, MergeConflict, MergeOptions, MergeOutcome, MergeSource, MergeStats, MergeWarning, ProjectMergeOptions, ProjectMergeResult, merge_projects,
+};
+
+pub use preview::{DiffPreview, PreviewOptions, extract_visual_sample_points, render_diff_previews};
 
 pub use error::{Result, VcsError};
 pub use id::{ArtifactId, CommitId, ObjectId, RevisionId, SnapshotId};
