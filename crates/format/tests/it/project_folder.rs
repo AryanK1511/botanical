@@ -448,14 +448,26 @@ fn moving_a_sequence_survives_writer_death_at_each_publication_boundary() {
     }
 }
 
-/// `kind` with its own ids renumbered from 1, so two copies of one cut compare equal.
-fn canonical(mut kind: ItemKind) -> ItemKind {
+/// Compare edit content independently of the local ids and permanent UIDs assigned to each copy.
+fn canonical(mut kind: ItemKind) -> Value {
+    fn remove_uids(value: &mut Value) {
+        match value {
+            Value::Object(fields) => {
+                fields.remove("uid");
+                fields.values_mut().for_each(remove_uids);
+            }
+            Value::Array(values) => values.iter_mut().for_each(remove_uids),
+            _ => {}
+        }
+    }
     let mut next = 0;
     kind.reassign_ids(&mut || {
         next += 1;
         next
     });
-    kind
+    let mut value = serde_json::to_value(kind).unwrap();
+    remove_uids(&mut value);
+    value
 }
 
 /// The ids a sequence owns: tracks, clips, captions, transitions and markers.
@@ -517,6 +529,8 @@ fn historical_cut_restores_as_a_new_sequence_and_keeps_todays_edits() {
     // shared with another sequence would let an edit meant for one cut act on the other.
     let copy = reopened.project.item(ItemId(id)).unwrap();
     let historical: ProjectItem = serde_json::from_value(past["project"]["items"]["73"].clone()).unwrap();
+    assert!(copy.uid.is_some() && copy.uid != historical.uid);
+    assert_ne!(copy.as_sequence().unwrap().video_tracks[0].uid, historical.as_sequence().unwrap().video_tracks[0].uid);
     assert_eq!(canonical(copy.kind.clone()), canonical(historical.kind));
     let copy_ids = owned_ids(copy.as_sequence().unwrap());
     assert!(!copy_ids.is_empty());

@@ -5,8 +5,7 @@ use super::{
 };
 use craft_fcproj_format::records::ProjectRecords;
 use filmcraft_format::{MAX_PROJECT_BYTES, atomic_write_new};
-use filmcraft_project::{ItemId, ItemKind, Narration, Project, ProjectItem, ProjectLut, SourceGraphic, Transcript};
-use serde::de::DeserializeOwned;
+use filmcraft_project::{EntityUid, ItemId, ItemKind, Project, ProjectItem};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::{io, path::Path};
@@ -116,24 +115,6 @@ pub(in super::super) fn rescue(folder: &Path, revision: &str, sequence: u64, out
     atomic_write_new(output, &encode_at(folder, records, output)?)
 }
 
-/// The stored value as the project reader reads it, `None` when absent.
-fn read<T: DeserializeOwned>(value: Option<&Value>) -> io::Result<Option<T>> {
-    value.map(T::deserialize).transpose().map_err(invalid)
-}
-
-/// Whether two stored values are the same to the project reader. Saving from the editor
-/// rewrites legacy fields (a media item's `info.audio` becomes `info.audio_streams`) and
-/// writes defaults out, so raw JSON equality would call an untouched record changed.
-fn same<T: DeserializeOwned + PartialEq>(past: Option<&Value>, present: Option<&Value>) -> io::Result<bool> {
-    Ok(read::<T>(past)? == read::<T>(present)?)
-}
-
-fn same_sidecars(past: &Value, present: &Value, key: &str) -> io::Result<bool> {
-    let entry = |field: &str| (past[field].get(key), present[field].get(key));
-    let (transcripts, graphics, narrations) = (entry("transcripts"), entry("source_graphics"), entry("narrations"));
-    Ok(same::<Transcript>(transcripts.0, transcripts.1)? && same::<SourceGraphic>(graphics.0, graphics.1)? && same::<Narration>(narrations.0, narrations.1)?)
-}
-
 pub(in super::super) fn restore_copy(folder: &Path, expected: &str, historical: &str, sequence: u64) -> io::Result<(u64, String)> {
     let root = folder.join(ROOT);
     let current = read_member(&root, MANIFEST_LIMIT)?;
@@ -147,17 +128,24 @@ pub(in super::super) fn restore_copy(folder: &Path, expected: &str, historical: 
     let copy = ProjectRecords { envelope: live.envelope.clone(), bins: live.bins.clone(), items: live.items.clone() };
     let (_, project) = decode_at(folder, copy, &root)?;
     let mut recovered = extract(folder, &at(folder, historical)?, sequence)?;
+    // Read both snapshots through the same migrations, including legacy entity UID backfill.
+    let copy = ProjectRecords { envelope: recovered.envelope.clone(), bins: recovered.bins.clone(), items: recovered.items.clone() };
+    let (_, historical_project) = decode_at(folder, copy, &root)?;
     let past = &recovered.envelope["project"];
     let present = live.envelope.get_mut("project").filter(|value| value.is_object()).ok_or_else(|| invalid("missing current project metadata"))?;
-    let luts = |project: &Value| read::<Vec<ProjectLut>>(project.get("luts")).map(Option::unwrap_or_default);
-    if luts(past)? != luts(present)? {
+    if historical_project.luts != project.luts {
         return Err(invalid("project LUT library changed; use rescue to export the historical sequence"));
     }
-    for (&id, value) in &recovered.items {
+    for &id in recovered.items.keys() {
         if id == sequence {
             continue;
         }
-        if !same::<ProjectItem>(Some(value), live.items.get(&id))? || !same_sidecars(past, present, &id.to_string())? {
+        let item = ItemId(id);
+        if historical_project.item(item) != project.item(item)
+            || historical_project.transcripts.get(&item) != project.transcripts.get(&item)
+            || historical_project.source_graphics.get(&item) != project.source_graphics.get(&item)
+            || historical_project.narrations.get(&item) != project.narrations.get(&item)
+        {
             return Err(invalid(format!("dependency item {id} changed or is missing; use rescue to export the historical sequence")));
         }
     }
@@ -180,6 +168,10 @@ pub(in super::super) fn restore_copy(folder: &Path, expected: &str, historical: 
         return Err(invalid("project id limit reached"));
     }
     item.id = ItemId(id);
+    item.uid = Some(EntityUid::fresh());
+    if let ItemKind::Sequence(seq) = &mut item.kind {
+        std::sync::Arc::make_mut(seq).reidentify_as_copy();
+    }
     item.created = id;
     item.name = format!("{} (Recovered)", item.name);
     live.items.insert(id, serde_json::to_value(&item)?);
