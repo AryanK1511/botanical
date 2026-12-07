@@ -23,7 +23,6 @@ const VALUED: &[&str] = &[
     "--data-dir",
     "--settings",
     "--gpu-rendering",
-    "--when-closed",
 ];
 
 #[derive(Debug, Default)]

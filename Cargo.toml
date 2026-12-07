@@ -69,12 +69,6 @@ craft-jsonrpc = { version = "0.1.0", git = "https://github.com/storytold/craft-l
 craft-fcproj-format = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "33fb95c7189686cab2fc0a6dbc1882ce7237e2c2" }
 craft-font-catalog = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "69c746e9a8e2865d1664fe498b141790cf0da77b", default-features = false }
 craft-control-protocol = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "69c746e9a8e2865d1664fe498b141790cf0da77b" }
-# Agents in the open window: the ArtCraft Launcher's switch, the connection file and the CLI's live client
-# (`agents`), and the agent settings (every target).
-craft-control = { git = "https://github.com/storytold/craft-libs", rev = "69c746e9a8e2865d1664fe498b141790cf0da77b" }
-# The agent link (control server, token and connection file while agents may connect), the Agents page of
-# Preferences and the control channel's challenge handshake.
-craft-automation = { git = "https://github.com/storytold/craft-libs", rev = "69c746e9a8e2865d1664fe498b141790cf0da77b" }
 craft-nightly = { git = "https://github.com/storytold/craft-libs", rev = "69c746e9a8e2865d1664fe498b141790cf0da77b" }
 craft-y4m = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "69c746e9a8e2865d1664fe498b141790cf0da77b" }
 # Shared lossless JPEG decoding for DNG.

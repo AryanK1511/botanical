@@ -1380,16 +1380,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "craft-ai-agents"
-version = "0.1.0"
-source = "git+https://github.com/storytold/craft-ai-integrations?rev=d94a3593adcff504eaaad9e5aee4c84fd2f07a72#d94a3593adcff504eaaad9e5aee4c84fd2f07a72"
-dependencies = [
- "dirs",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "craft-appkit"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=69c746e9a8e2865d1664fe498b141790cf0da77b#69c746e9a8e2865d1664fe498b141790cf0da77b"
@@ -1420,31 +1410,6 @@ dependencies = [
  "rayon",
  "symphonia 0.6.1",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "craft-automation"
-version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=69c746e9a8e2865d1664fe498b141790cf0da77b#69c746e9a8e2865d1664fe498b141790cf0da77b"
-dependencies = [
- "base64 0.23.1",
- "craft-behavior",
- "craft-control",
- "craft-host",
- "craft-keymap",
- "craft-platform",
- "craft-theme",
- "craft-ui",
- "egui",
- "getrandom 0.3.4",
- "hmac",
- "log",
- "png 0.17.16",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.21",
- "web-time",
 ]
 
 [[package]]
@@ -1503,22 +1468,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "craft-control"
-version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=69c746e9a8e2865d1664fe498b141790cf0da77b#69c746e9a8e2865d1664fe498b141790cf0da77b"
-dependencies = [
- "craft-ai-agents",
- "craft-atomic",
- "craft-control-protocol",
- "craft-flags",
- "craft-platform",
- "dirs",
- "log",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "craft-control-protocol"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=69c746e9a8e2865d1664fe498b141790cf0da77b#69c746e9a8e2865d1664fe498b141790cf0da77b"
@@ -1562,16 +1511,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "craft-flags"
-version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=69c746e9a8e2865d1664fe498b141790cf0da77b#69c746e9a8e2865d1664fe498b141790cf0da77b"
-dependencies = [
- "craft-atomic",
- "dirs",
- "toml_edit 0.25.15+spec-1.1.0",
 ]
 
 [[package]]
@@ -1766,7 +1705,7 @@ name = "craft-png"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=69c746e9a8e2865d1664fe498b141790cf0da77b#69c746e9a8e2865d1664fe498b141790cf0da77b"
 dependencies = [
- "png 0.18.1",
+ "png",
  "thiserror 2.0.21",
 ]
 
@@ -3117,7 +3056,6 @@ dependencies = [
  "arboard",
  "chrono",
  "cpal",
- "craft-automation",
  "craft-control-protocol",
  "craft-nightly",
  "craft-update",
@@ -3163,8 +3101,6 @@ name = "filmcraft-automation"
 version = "0.21.1"
 dependencies = [
  "base64 0.23.1",
- "craft-automation",
- "craft-control",
  "craft-control-protocol",
  "craft-jsonrpc",
  "filmcraft-engine",
@@ -3292,7 +3228,6 @@ name = "filmcraft-engine"
 version = "0.21.1"
 dependencies = [
  "chrono",
- "craft-control",
  "craft-docpath",
  "craft-media",
  "filmcraft-audio-dsp",
@@ -3494,7 +3429,7 @@ dependencies = [
  "filmcraft-testkit",
  "filmcraft-time",
  "image",
- "png 0.18.1",
+ "png",
  "rayon",
  "serde",
  "serde_json",
@@ -3600,7 +3535,7 @@ name = "filmcraft-testkit"
 version = "0.21.1"
 dependencies = [
  "chrono",
- "png 0.18.1",
+ "png",
  "tempfile",
 ]
 
@@ -3654,7 +3589,6 @@ name = "filmcraft-ui-egui"
 version = "0.21.1"
 dependencies = [
  "cpu-time",
- "craft-automation",
  "craft-behavior",
  "craft-host",
  "craft-keymap",
@@ -4963,7 +4897,7 @@ dependencies = [
  "image-webp",
  "moxcms",
  "num-traits",
- "png 0.18.1",
+ "png",
  "tiff",
  "zune-core",
  "zune-jpeg",
@@ -5535,7 +5469,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
- "png 0.18.1",
+ "png",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
 ]
@@ -6679,19 +6613,6 @@ dependencies = [
  "quick-xml 0.42.0",
  "serde",
  "time",
-]
-
-[[package]]
-name = "png"
-version = "0.17.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82151a2fc869e011c153adc57cf2789ccb8d9906ce52c0b39a6b5697749d7526"
-dependencies = [
- "bitflags 1.3.2",
- "crc32fast",
- "fdeflate",
- "flate2",
- "miniz_oxide 0.8.9",
 ]
 
 [[package]]
@@ -8771,7 +8692,7 @@ dependencies = [
  "bytemuck",
  "cfg-if",
  "log",
- "png 0.18.1",
+ "png",
  "tiny-skia-path",
 ]
 
