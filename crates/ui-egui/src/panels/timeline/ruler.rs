@@ -1,7 +1,7 @@
 use super::layout::Layout;
 use super::{
-    Align2, Color32, Drag, EDGE_PX, FilmcraftApp, Icon, ItemId, Rect, Sense, Sequence, Stroke, ThumbnailMode, Tick, TimeRange, Tokens, Value, format_time,
-    icons, json, marker_range_rect, marker_rect, pos2, vec2, work_area_rect,
+    Align2, Color32, Drag, EDGE_PX, FilmcraftApp, ItemId, Rect, Sequence, Stroke, ThumbnailMode, Tick, TimeRange, Tokens, format_time, json, marker_range_rect,
+    marker_rect, pos2, vec2, work_area_rect,
 };
 use crate::panels::timeline_hit::marker_end_rect;
 
@@ -21,9 +21,10 @@ pub fn ruler_steps(frame_px: f64, base: i64) -> (i64, i64) {
     (minor, label_step)
 }
 
-/// Draw editable timecode, the timeline toolbar and ruler. Rejected timecode edits report a status message; toolbar command errors are ignored.
-pub(super) fn draw_top(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, seq: &Sequence, layout: &Layout, t: &Tokens, seq_id: ItemId) {
+/// Draw the editable timecode and ruler, with the controls beside the timecode in the legacy layout.
+pub(super) fn draw_top(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, seq: &Sequence, layout: &Layout, seq_id: ItemId, legacy_controls: bool) {
     let p = ui.painter().clone();
+    let t = app.tokens;
     let rate = seq.settings.frame_rate;
     let hw = app.ui.timeline.header_w;
     let ruler = layout.ruler;
@@ -54,47 +55,8 @@ pub(super) fn draw_top(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, se
         None => {}
     }
     app.auto.add("timeline.timecode", tc_rect, &tc);
-    // toolbar: 30 × 30 buttons, "on" = #4b4b4b fill
-    let mut x = rect.min.x + 12.0;
-    let y = rect.min.y + 26.0;
-    let toggles: [(Icon, &str, bool, bool, &str); 6] = [
-        (Icon::Nest, "nest", !app.session.state.sequences_as_clips, true, tl!("Insert and overwrite sequences as nests or individual clips")),
-        (Icon::Magnet, "snap", app.session.state.snapping, true, tl!("Snap in Timeline (S)")),
-        (Icon::Link, "linked", app.session.state.linked_selection, true, tl!("Linked Selection")),
-        (Icon::Captions, "captions", false, false, tl!("Caption track options")),
-        (Icon::Marker, "marker", false, false, tl!("Add Marker (M)")),
-        (Icon::Wrench, "settings", false, false, tl!("Timeline Display Settings")),
-    ];
-    for (icon, key, on, toggle, tip) in toggles {
-        let r = Rect::from_min_size(pos2(x, y), vec2(28.0, 28.0));
-        let resp = ui.interact(r, egui::Id::unique(("tl-toggle", key)), Sense::click()).on_hover_text(tip);
-        app.auto.add(&format!("timeline.toggle.{key}"), r, tip);
-        if toggle && on {
-            p.rect_filled(r, 4.0, t.pressed);
-        } else if resp.hovered() {
-            p.rect_filled(r, 4.0, t.hover);
-        }
-        icons::paint(&p, r.shrink(7.0), icon, if toggle && on { t.text } else { t.text_dim });
-        if resp.clicked() {
-            let _ = match key {
-                "nest" => app.session.execute("sequence.nestSequences", json!({})),
-                "snap" => app.session.execute("sequence.snap", json!({})),
-                "linked" => app.session.execute("sequence.linkedSelection", json!({})),
-                // through the menu path, so a marker under the playhead opens instead of stacking
-                "marker" => {
-                    if let Err(e) = crate::menus::invoke(app, ui.ctx(), "markers.add", json!({"target": "program"})) {
-                        app.ui.status = e;
-                    }
-                    Ok(Value::Null)
-                }
-                _ => Ok(Value::Null),
-            };
-        }
-        if key == "settings" {
-            // stays open while options are toggled: only a click outside it (or an action) closes it
-            egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| timeline_settings(app, ui));
-        }
-        x += 30.0;
+    if legacy_controls {
+        super::toolbar::legacy(app, ui, rect);
     }
     // ----- ruler: markers row · labels · ticks · 2 pt render bar
     let clip = p.with_clip_rect(ruler);
@@ -228,7 +190,7 @@ fn draw_markers(app: &mut FilmcraftApp, ui: &egui::Ui, clip: &egui::Painter, lay
 
 /// The Timeline Display Settings popup from the ruler toolbar: thumbnails, waveforms, edit
 /// markers and the track-height presets.
-fn timeline_settings(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
+pub(super) fn timeline_settings(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
     let c = ui.checkbox(&mut app.ui.timeline.show_thumbnails, tl!("Show Video Thumbnails"));
     app.auto.add("timeline.settings.showThumbnails", c.rect, "Show Video Thumbnails");
     let on = app.ui.timeline.show_thumbnails;

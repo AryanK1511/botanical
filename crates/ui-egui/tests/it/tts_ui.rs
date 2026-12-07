@@ -78,6 +78,8 @@ fn write_add_click_to_edit_and_save_in_place() {
         assert!(ids.iter().any(|i| i == id), "missing {id} in {ids:?}");
     }
     // type a script and add a pause
+    d.ok("ui.scroll", json!({"id":"panel.TextToSpeech", "dy":-160}));
+    d.frames(5);
     d.click("tts.text");
     d.type_text("Hello from the panel.");
     d.click("tts.addPause");

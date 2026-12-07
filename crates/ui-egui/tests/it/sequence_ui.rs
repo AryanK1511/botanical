@@ -710,6 +710,7 @@ fn marker_editor_time_range_delete_and_source_owner() {
 #[test]
 fn marker_panel_search_selection_filters_and_palette_manager() {
     let mut d = Driver::demo();
+    d.ok("ui.set", json!({"workspace": "Learning"}));
     d.exec("markers.clearAll", json!({}));
     let a = d.exec("markers.add", json!({"frame":10,"name":"Review","author":"BENJI","color":"#123456"}))["marker"].as_u64().unwrap();
     let b = d.exec("markers.add", json!({"frame":20,"name":"Other","comment":"Review"}))["marker"].as_u64().unwrap();

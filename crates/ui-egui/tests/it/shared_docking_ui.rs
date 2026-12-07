@@ -860,6 +860,8 @@ fn the_last_docked_group_cannot_float_away() {
 #[test]
 fn tools_and_meters_move_like_any_group() {
     let mut h = demo_harness();
+    h.state_mut().set_workspace("Audio");
+    step(&mut h);
     assert!(h.state().auto.find("panel.tab.AudioMeters").is_some(), "the meters have no tab");
     let from = rect(&h, "panel.drag.Tools").center();
     let to = rect(&h, "panel.Program").center();
@@ -967,6 +969,7 @@ fn close_panel_on_the_timeline_tab_closes_the_sequence() {
 fn close_panel_group_keeps_the_timeline_and_closes_the_sequence() {
     let mut h = demo_harness();
     let ctx = h.ctx.clone();
+    h.state_mut().show_panel(PanelKind::Info);
     menus::invoke(h.state_mut(), &ctx, "window.dockPanel", json!({"panel": "Info", "anchor": "Timeline", "zone": "center"})).unwrap();
     for _ in 0..3 {
         step(&mut h);

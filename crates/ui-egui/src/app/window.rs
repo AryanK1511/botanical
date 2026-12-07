@@ -42,8 +42,8 @@ impl FilmcraftApp {
     /// remembered belongs to it (a layout of another workspace, or one that does not read back,
     /// leaves the saved layout in place).
     pub(crate) fn restore_remembered_layout(&mut self, workspace: &str) {
-        if let Some(saved) = self.workspaces.last.as_ref().filter(|l| l.name == workspace).and_then(dock::read_saved) {
-            self.ui.dock = saved.layout().clone();
+        if let Some(layout) = dock::remembered_docking(&self.workspaces, workspace) {
+            self.ui.dock = layout;
         }
     }
 

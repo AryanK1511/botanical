@@ -1,6 +1,6 @@
 //! The Tools panel. The buttons run along the panel's longer side and wrap onto further lines when
 //! it is too short to hold them. Grouped tools show a small flyout triangle; right-click, a long
-//! press or pressing and dragging opens the group to pick another tool.
+//! press, pressing and dragging, or Shift+F10 opens the group to pick another tool.
 
 use egui::{Rect, Sense, pos2, vec2};
 
@@ -10,6 +10,10 @@ use crate::state::Tool;
 
 const SIZE: f32 = 32.0;
 const GAP: f32 = 4.0;
+
+pub(super) fn row_width() -> f32 {
+    Tool::groups().len() as f32 * (SIZE + GAP)
+}
 
 /// Where the `i`th of `n` buttons goes: in a line along the longer side of `rect`, wrapping onto
 /// further lines as the panel's length needs, the lines centred across it. `None` when the panel
@@ -54,6 +58,16 @@ fn flyout_label(app: &FilmcraftApp, tool: Tool) -> String {
     }
 }
 
+fn select(app: &mut FilmcraftApp, ui: &egui::Ui, tool: Tool) {
+    if let Some(command) = tool.command_id() {
+        if let Err(error) = crate::menus::invoke_command(app, ui.ctx(), command, serde_json::json!({})) {
+            app.ui.status = error;
+        }
+    } else {
+        app.ui.tool = tool;
+    }
+}
+
 pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let t = app.tokens;
     let held_id = egui::Id::unique("tools-held");
@@ -68,7 +82,10 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         let r = Rect::from_min_size(at, vec2(SIZE, SIZE));
         let tip = tooltip(app, current);
         let resp = ui.interact(r, egui::Id::unique(("tool", format!("{:?}", group[0]))), Sense::click_and_drag()).on_hover_text(tip);
-        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, resp.enabled(), app.ui.tool == current, current.label()));
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, resp.enabled(), app.ui.tool == current, app.ui.language.tr(current.label())));
+        if let Some(keys) = shortcut_text(app, current) {
+            ui.ctx().accesskit_node_builder(resp.id, |node| node.set_keyboard_shortcut(keys));
+        }
         for tl in &group {
             if *tl == current {
                 app.auto.add_response(&format!("tools.{tl:?}"), &resp, tl.label());
@@ -92,13 +109,16 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         if resp.has_focus() {
             ui.painter().rect_stroke(r.shrink(2.0), 4.0, egui::Stroke::new(1.5, t.focus), egui::StrokeKind::Inside);
         }
+        if resp.gained_focus() {
+            resp.scroll_to_me(None);
+        }
         if group.len() > 1 {
             let c = r.right_bottom() - vec2(3.0, 3.0);
             ui.painter().add(egui::Shape::convex_polygon(vec![c, c - vec2(5.0, 0.0), c - vec2(0.0, 5.0)], t.text_dim, egui::Stroke::NONE));
         }
         let held = ui.data(|d| d.get_temp::<egui::Id>(held_id)) == Some(resp.id);
         if resp.clicked() && !held {
-            app.ui.tool = current;
+            select(app, ui, current);
         }
         if group.len() > 1 {
             let held_for = resp.is_pointer_button_down_on().then(|| ui.input(|i| i.pointer.press_start_time().map(|s| i.time - s))).flatten();
@@ -110,7 +130,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             // dragging off the press (egui's few-point drag threshold) opens it at once, without
             // waiting for the long press
             let long_press = (held_for.is_some_and(|seconds| seconds >= 0.35) || resp.drag_started()) && !held;
-            let command = if resp.secondary_clicked() || long_press {
+            let keyboard_open = resp.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F10));
+            let command = if resp.secondary_clicked() || long_press || keyboard_open {
                 if long_press {
                     ui.data_mut(|d| d.insert_temp(held_id, resp.id));
                 }
@@ -121,18 +142,33 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                 None
             };
             let close_behavior = if held && resp.clicked() { egui::PopupCloseBehavior::IgnoreClicks } else { egui::PopupCloseBehavior::CloseOnClickOutside };
-            egui::Popup::menu(&resp).open_memory(command).close_behavior(close_behavior).show(|ui| {
-                for tl in &group {
+            let popup = egui::Popup::menu(&resp).open_memory(command).close_behavior(close_behavior);
+            let keyboard_id = resp.id.with("keyboard-popup");
+            if keyboard_open {
+                ui.data_mut(|d| d.insert_temp(keyboard_id, true));
+            }
+            let shown = popup.show(|ui| {
+                for (index, tl) in group.iter().enumerate() {
                     let row = ui.selectable_label(app.ui.tool == *tl, flyout_label(app, *tl));
+                    if keyboard_open && index == 0 {
+                        row.request_focus();
+                    }
                     app.auto.add_response(&format!("tools.select.{tl:?}"), &row, tl.label());
                     // letting go over a row of a flyout this press opened picks that tool
                     let released_on = held && ui.input(|i| i.pointer.primary_released() && i.pointer.interact_pos().is_some_and(|p| row.rect.contains(p)));
                     if row.clicked() || released_on {
-                        app.ui.tool = *tl;
+                        select(app, ui, *tl);
                         ui.close();
                     }
                 }
             });
+            ui.ctx().accesskit_node_builder(resp.id, |node| {
+                node.set_has_popup(egui::accesskit::HasPopup::Menu);
+                node.set_expanded(shown.is_some());
+            });
+            if shown.is_none() && ui.data_mut(|d| d.remove_temp::<bool>(keyboard_id)).is_some() {
+                resp.request_focus();
+            }
         }
     }
 }

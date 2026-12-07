@@ -1477,6 +1477,7 @@ fn metadata_columns_keep_distinct_headers_and_sort_targets() {
 #[test]
 fn dragging_clips_onto_new_item_makes_a_matching_sequence() {
     let mut d = Driver::demo();
+    d.ok("ui.set", json!({"workspace": "Learning"}));
     let (bin, items) = d.footage();
     assert!(items.len() >= 3);
     d.ok("ui.menu.invoke", json!({"id": "projectPanel.openBin", "params": {"bin": bin, "how": "inPlace"}}));

@@ -19,6 +19,8 @@ impl Driver {
         let session = demo_session();
         // frames 1/60 s apart, so that two clicks make a double-click
         let mut d = Driver::open(session, with_shots(builder().with_step_dt(1.0 / 60.0)));
+        // These tests use both inspector panels at once.
+        d.ok("ui.set", json!({"workspace": "Learning"}));
         let seq = d.exec("sequence.inspect", json!({}));
         let c = &seq["video"][0]["items"][0];
         let clip = Clip { id: c["clip"].as_u64().unwrap(), start: c["start"].as_i64().unwrap(), duration: c["duration"].as_i64().unwrap() };

@@ -229,7 +229,7 @@ fn wheel_over_a_tab_strip_switches_tabs() {
     let mut d = Driver::demo();
     assert_eq!(shown(&mut d), PanelKind::Project);
     wheel(&mut d, -40.0);
-    assert_eq!(shown(&mut d), PanelKind::MediaBrowser);
+    assert_eq!(shown(&mut d), PanelKind::Source);
     wheel(&mut d, 40.0);
     assert_eq!(shown(&mut d), PanelKind::Project);
     wheel(&mut d, 120.0);
@@ -249,18 +249,18 @@ fn wheel_over_a_tab_strip_switches_tabs() {
             phase: egui::TouchPhase::Move,
         });
         d.frames(1);
-        let expect = if step < 3 { PanelKind::Project } else { PanelKind::MediaBrowser };
+        let expect = if step < 3 { PanelKind::Project } else { PanelKind::Source };
         assert_eq!(shown(&mut d), expect, "after {} pt", (step + 1) * 10);
     }
 
-    d.ok("ui.scroll", json!({"id": "panel.MediaBrowser", "dy": -40.0}));
+    d.ok("ui.scroll", json!({"id": "panel.Source", "dy": -40.0}));
     d.frames(2);
-    assert_eq!(shown(&mut d), PanelKind::MediaBrowser, "the wheel over the content keeps the tab");
+    assert_eq!(shown(&mut d), PanelKind::Source, "the wheel over the content keeps the tab");
 
     for _ in 0..10 {
         wheel(&mut d, -40.0);
     }
-    assert_eq!(shown(&mut d), PanelKind::History, "no wrap past the last tab");
+    assert_eq!(shown(&mut d), PanelKind::Source, "no wrap past the last tab");
 }
 
 #[test]
@@ -467,6 +467,7 @@ fn events_and_progress_panels() {
 #[test]
 fn reference_monitor_parks_gangs_and_shows_scopes() {
     let mut d = Driver::demo();
+    d.ok("ui.set", json!({"workspace": "Learning"}));
     d.ok("ui.menu.invoke", json!({"id": "window.panel.ReferenceMonitor"}));
     d.frames(3);
     assert_eq!(d.label("reference.timecode"), "00:00:00:00");
@@ -569,6 +570,7 @@ fn focused_panel_outline_is_not_covered_by_child_backgrounds() {
 /// Select two different sources using the same Project-row and Timeline-clip clicks as an editor.
 fn inspector_selection_driver() -> (Driver, filmcraft_project::ItemId, filmcraft_project::ItemId, filmcraft_project::ClipId) {
     let mut d = Driver::demo();
+    d.ok("ui.set", json!({"workspace": "Learning"}));
     let seq = d.app().session.active_sequence().unwrap();
     let a = seq.video_tracks[0].items[0].item;
     let clip = seq.video_tracks[0].items.iter().find(|clip| clip.item != a).unwrap();

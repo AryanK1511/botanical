@@ -231,6 +231,7 @@ fn maximize_under_cursor_ignores_native_window_rects() {
 fn panel_cycling_skips_tools_and_audio_meters() {
     use filmcraft_ui_egui::dock::{LayoutExt as _, PanelKind};
     let mut d = Driver::new();
+    d.ok("ui.set", json!({"workspace": "Learning"}));
     let shown = d.app().ui.dock.visible_panels();
     assert!(shown.contains(&PanelKind::Tools) && shown.contains(&PanelKind::AudioMeters), "{shown:?}");
     for key in ["Ctrl+Shift+.", "Ctrl+Shift+,"] {

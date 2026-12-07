@@ -19,7 +19,7 @@ use filmcraft_time::{FrameRate, TICKS_PER_SECOND, Tick, TimeRange, format_time};
 use serde_json::{Value, json};
 
 use crate::FilmcraftApp;
-use crate::icons::{self, Icon};
+use crate::icons::Icon;
 use crate::state::{ThumbnailMode, TimelineView, Tool};
 use crate::theme::Tokens;
 
@@ -36,6 +36,7 @@ mod menus;
 mod ruler;
 mod scrollbars;
 mod snap;
+mod toolbar;
 mod waveforms;
 
 #[cfg(test)]
@@ -291,6 +292,8 @@ fn label_color(app: &FilmcraftApp, l: filmcraft_project::Label) -> Color32 {
 pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let t = app.tokens;
     let ctx = ui.ctx().clone();
+    let compact = !app.ui.dock.contains(&crate::dock::PanelKind::Tools);
+    let rect = if compact { toolbar::show(app, ui, rect) } else { rect };
     let Some(seq_id) = app.session.state.active_sequence else {
         empty_state(app, ui, rect);
         return;
@@ -305,8 +308,9 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     };
     let rate = seq.settings.frame_rate;
     let header_w = app.ui.timeline.header_w;
-    let content = Rect::from_min_max(pos2(rect.min.x + header_w, rect.min.y + TOP_H), pos2(rect.max.x - SCROLLBAR_H, rect.max.y - SCROLLBAR_H));
-    let ruler = Rect::from_min_max(pos2(content.min.x, rect.min.y + TOP_H - RULER_H), pos2(content.max.x, rect.min.y + TOP_H));
+    let top_h = if compact { RULER_H } else { TOP_H };
+    let content = Rect::from_min_max(pos2(rect.min.x + header_w, rect.min.y + top_h), pos2(rect.max.x - SCROLLBAR_H, rect.max.y - SCROLLBAR_H));
+    let ruler = Rect::from_min_max(pos2(content.min.x, content.min.y - RULER_H), pos2(content.max.x, content.min.y));
     app.last_timeline_width = content.width();
     let painter = ui.painter().clone();
     painter.rect_filled(rect, 0.0, t.panel_bg);
@@ -426,7 +430,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     }
 
     // ---- top block: timecode + toggles, ruler
-    draw_top(app, ui, rect, seq, &layout, &t, seq_id);
+    draw_top(app, ui, rect, seq, &layout, seq_id, !compact);
 
     // ---- playhead
     let ph = app.shown_playhead();

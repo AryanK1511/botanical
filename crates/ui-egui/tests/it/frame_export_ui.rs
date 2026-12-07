@@ -26,7 +26,9 @@ fn harness() -> Harness<'static, FilmcraftApp> {
     s.execute("source.open", json!({"item":item.0})).unwrap();
     let mut h = Harness::builder().with_size(egui::vec2(1600.0, 980.0)).build_eframe(move |cc| {
         filmcraft_ui_egui::framework::install_headless(&cc.egui_ctx);
-        FilmcraftApp::new(s)
+        let mut app = FilmcraftApp::new(s);
+        app.set_workspace("Learning");
+        app
     });
     for _ in 0..3 {
         step(&mut h);

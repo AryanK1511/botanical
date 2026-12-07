@@ -362,6 +362,16 @@ pub fn saved_docking(prefs: &WorkspacePrefs, name: &str) -> Layout {
     saved_workspace(prefs, name).layout().clone()
 }
 
+/// Restore the last layout, adopting the new Editing preset only for an untouched factory layout.
+pub(crate) fn remembered_docking(prefs: &WorkspacePrefs, name: &str) -> Option<Layout> {
+    let remembered = read_saved(prefs.last.as_ref().filter(|last| last.name == name)?)?;
+    let layout = remembered.layout();
+    if name == "Editing" && !prefs.saved.iter().any(|entry| entry.name == name) && *layout == Layout::new(Some(legacy_editing_root()), Vec::new()) {
+        return Some(workspace(name));
+    }
+    Some(layout.clone())
+}
+
 /// Wire differences with the craft-ui v2 workspace used by the previous desktop app.
 mod workspace_compat {
     use super::{Layout, Workspace, array_of};
@@ -667,16 +677,13 @@ pub fn workspace(name: &str) -> Layout {
 fn workspace_root(name: &str) -> Node<PanelKind> {
     use PanelKind::*;
     use SplitSize::Ratio;
-    // Tools | Timeline | Audio Meters. Tools and the meters keep their widths as the window
-    // resizes; the Timeline takes the rest.
-    let bottom_editing = || {
-        hsplit(
-            SplitSize::FixedFirst(TOOLS_WIDTH),
-            tabs(&[Tools], 0),
-            hsplit(SplitSize::FixedSecond(METERS_WIDTH), tabs(&[Timeline], 0), tabs(&[AudioMeters], 0)),
-        )
-    };
     match name {
+        "Editing" => vsplit(
+            Ratio(0.55),
+            // Give the inspector room for both value fields beside its keyframe controls.
+            hsplit(Ratio(0.24), tabs(&[Project, Source], 0), hsplit(Ratio(0.48 / 0.76), tabs(&[Program], 0), tabs(&[Properties, EffectControls], 0))),
+            tabs(&[Timeline], 0),
+        ),
         "Assembly" => vsplit(
             Ratio(0.52),
             hsplit(
@@ -684,14 +691,14 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
                 tabs(&[Project, MediaBrowser, Libraries, Info, Effects, Markers, History], 0),
                 hsplit(Ratio(0.5), tabs(&[Source, EffectControls, AudioClipMixer, Metadata], 0), tabs(&[Program], 0)),
             ),
-            bottom_editing(),
+            timeline_with_tools_and_meters(),
         ),
         "Color" => hsplit(
             Ratio(0.79),
             vsplit(
                 Ratio(0.58),
                 hsplit(Ratio(0.42), tabs(&[LumetriScopes, Source, EffectControls], 0), tabs(&[Program], 0)),
-                hsplit(Ratio(0.3), tabs(&[Project, Info, Markers, History], 0), bottom_editing()),
+                hsplit(Ratio(0.3), tabs(&[Project, Info, Markers, History], 0), timeline_with_tools_and_meters()),
             ),
             tabs(&[LumetriColor, Effects], 0),
         ),
@@ -700,7 +707,7 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
             vsplit(
                 Ratio(0.5),
                 hsplit(Ratio(0.5), tabs(&[Source, EffectControls, AudioClipMixer], 1), tabs(&[Program], 0)),
-                hsplit(Ratio(0.3), tabs(&[Project, MediaBrowser, Info, Markers, History], 0), bottom_editing()),
+                hsplit(Ratio(0.3), tabs(&[Project, MediaBrowser, Info, Markers, History], 0), timeline_with_tools_and_meters()),
             ),
             vsplit(Ratio(0.5), tabs(&[Effects], 0), tabs(&[EssentialGraphics], 0)),
         ),
@@ -709,7 +716,7 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
             vsplit(
                 Ratio(0.5),
                 hsplit(Ratio(0.5), tabs(&[AudioTrackMixer, Source, AudioClipMixer, EffectControls], 0), tabs(&[Program], 0)),
-                hsplit(Ratio(0.3), tabs(&[Project, MediaBrowser, Effects, Markers, History], 0), bottom_editing()),
+                hsplit(Ratio(0.3), tabs(&[Project, MediaBrowser, Effects, Markers, History], 0), timeline_with_tools_and_meters()),
             ),
             tabs(&[EssentialSound, TextToSpeech], 0),
         ),
@@ -721,7 +728,7 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
             vsplit(
                 Ratio(0.5),
                 hsplit(Ratio(0.4), tabs(&[Text, Source, EffectControls], 0), tabs(&[Program], 0)),
-                hsplit(Ratio(0.3), tabs(&[Project, MediaBrowser, Libraries], 0), bottom_editing()),
+                hsplit(Ratio(0.3), tabs(&[Project, MediaBrowser, Libraries], 0), timeline_with_tools_and_meters()),
             ),
             tabs(&[EssentialGraphics, Properties], 0),
         ),
@@ -730,7 +737,7 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
         "Lined Script" => vsplit(
             Ratio(0.76),
             hsplit(Ratio(0.67), tabs(&[Script], 0), vsplit(Ratio(0.58), tabs(&[Source, Program, Text], 0), tabs(&[Project, MediaBrowser], 0))),
-            bottom_editing(),
+            timeline_with_tools_and_meters(),
         ),
         // Vertical (9:16 editing, #1822): the Program monitor runs the full height on the right, beside
         // the source and project panels and the timeline
@@ -743,7 +750,7 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
                     tabs(&[Source, EffectControls, AudioClipMixer, Metadata], 0),
                     tabs(&[Project, MediaBrowser, Effects, Info, Markers, History], 0),
                 ),
-                bottom_editing(),
+                timeline_with_tools_and_meters(),
             ),
             tabs(&[Program], 0),
         ),
@@ -754,20 +761,30 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
                 tabs(&[Source, EffectControls, AudioClipMixer, Metadata, LumetriScopes, Text], 0),
                 hsplit(Ratio(0.6), tabs(&[Program], 0), tabs(&[LumetriColor, EssentialGraphics, EssentialSound, TextToSpeech, Properties, AudioTrackMixer], 0)),
             ),
-            hsplit(Ratio(0.26), tabs(&[Project, MediaBrowser, Libraries, Info, Effects, Markers, History], 0), bottom_editing()),
+            hsplit(Ratio(0.26), tabs(&[Project, MediaBrowser, Libraries, Info, Effects, Markers, History], 0), timeline_with_tools_and_meters()),
         ),
-        // Editing (default), Learning, Review — Premiere 26 factory layout:
-        // top: Source group | Program | Properties; bottom: Project group | Tools | Timeline | Meters.
-        _ => vsplit(
-            Ratio(0.57),
-            hsplit(
-                Ratio(0.72),
-                hsplit(Ratio(0.5), tabs(&[Source, EffectControls, AudioClipMixer, Metadata], 0), tabs(&[Program], 0)),
-                tabs(&[Properties, EssentialGraphics, Text], 0),
-            ),
-            hsplit(Ratio(0.29), tabs(&[Project, MediaBrowser, Libraries, Info, Effects, Markers, History], 0), bottom_editing()),
-        ),
+        _ => legacy_editing_root(),
     }
+}
+
+fn timeline_with_tools_and_meters() -> Node<PanelKind> {
+    use PanelKind::*;
+    hsplit(SplitSize::FixedFirst(TOOLS_WIDTH), tabs(&[Tools], 0), hsplit(SplitSize::FixedSecond(METERS_WIDTH), tabs(&[Timeline], 0), tabs(&[AudioMeters], 0)))
+}
+
+/// Learning and Review share the former Editing layout. Keep this tree for profile upgrades.
+fn legacy_editing_root() -> Node<PanelKind> {
+    use PanelKind::*;
+    use SplitSize::Ratio;
+    vsplit(
+        Ratio(0.57),
+        hsplit(
+            Ratio(0.72),
+            hsplit(Ratio(0.5), tabs(&[Source, EffectControls, AudioClipMixer, Metadata], 0), tabs(&[Program], 0)),
+            tabs(&[Properties, EssentialGraphics, Text], 0),
+        ),
+        hsplit(Ratio(0.29), tabs(&[Project, MediaBrowser, Libraries, Info, Effects, Markers, History], 0), timeline_with_tools_and_meters()),
+    )
 }
 
 /// FilmCraft's queries and changes on a [`Layout`] beyond craft-ui's actions.
@@ -1128,11 +1145,10 @@ mod tests {
         }
     }
 
-    /// In every built-in workspace Tools and the Audio Meters keep their widths as the window
-    /// resizes; every other group resizes with it.
+    /// In workspaces with separate Tools and Audio Meters they keep their widths as the window resizes.
     #[test]
     fn workspaces_fix_only_tools_and_meters() {
-        for w in WORKSPACES {
+        for w in WORKSPACES.into_iter().filter(|w| *w != "Editing") {
             let layout = workspace(w);
             let fixed = layout.root.as_ref().map(fixed_splits).unwrap_or_default();
             assert_eq!(fixed, vec![SplitSize::FixedFirst(TOOLS_WIDTH), SplitSize::FixedSecond(METERS_WIDTH)], "{w}");
@@ -1444,7 +1460,7 @@ mod tests {
             }
         }
 
-        let mut layout = workspace("Editing");
+        let mut layout = workspace("Learning");
         layout.apply(Action::float(PanelKind::Info, rect_of([10.0, 20.0, 300.0, 200.0]))).unwrap();
         let (root, floating) = read(&layout);
         let mut old = Vec::new();

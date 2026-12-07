@@ -207,6 +207,7 @@ fn clip_strip_spans(d: &mut Driver, n: usize) -> Vec<Option<[f32; 2]>> {
 #[test]
 fn clip_mixer_strips_narrow_to_fit_the_panel() {
     let mut d = Driver::demo();
+    d.ok("ui.set", json!({"workspace": "Learning"}));
     d.ok("ui.panel.show", json!({"panel": "AudioClipMixer"}));
     d.frames(3);
     let panel = d.element("panel.AudioClipMixer").expect("clip mixer panel");
@@ -370,7 +371,7 @@ fn audio_gain_dialog_normalizes_the_selection() {
 /// window sleep. Run only frames requested by egui; forcing frames would hide the original bug.
 #[test]
 fn paused_meters_repaint_without_input_and_settle_after_release() {
-    for workspace in ["Editing", "Audio"] {
+    for workspace in ["Learning", "Audio"] {
         let mut d = Driver::demo_with_step_dt(Some(0.1));
         d.ok("ui.set", json!({"workspace": workspace}));
         d.ok("ui.playback", json!({"action": "play"}));

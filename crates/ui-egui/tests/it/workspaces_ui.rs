@@ -9,9 +9,10 @@
 use std::path::{Path, PathBuf};
 
 use crate::support::{Drive, Launch, builder, demo_session, driver, save_snapshot, with_snapshots};
+use egui_kittest::kittest::{NodeT, Queryable};
 use filmcraft_engine::Session;
 use filmcraft_ui_egui::FilmcraftApp;
-use filmcraft_ui_egui::dock::PanelKind;
+use filmcraft_ui_egui::dock::{self, LayoutExt, PanelKind, SavedWorkspace, WorkspacePrefs};
 use serde_json::{Value, json};
 
 driver!(Driver);
@@ -76,6 +77,77 @@ fn data_dir(name: &str) -> PathBuf {
 
 fn saved_file(data: &Path) -> Value {
     serde_json::from_slice(&std::fs::read(data.join("workspaces.json")).expect("workspaces.json written")).unwrap()
+}
+
+#[test]
+fn editing_upgrades_only_the_remembered_factory_layout_without_an_override() {
+    // Learning retains the previous Editing tree.
+    let old = dock::workspace("Learning");
+    let new = dock::workspace("Editing");
+    let mut custom = old.clone();
+    custom.apply(craft_behavior::dock::Action::activate(PanelKind::EffectControls)).unwrap();
+    for (name, remembered, override_layout, opened, reset) in [
+        ("Editing", &old, None, &new, &new),
+        ("Editing", &custom, None, &custom, &new),
+        ("Editing", &old, Some(&custom), &old, &custom),
+        ("My Edit", &old, Some(&old), &old, &old),
+    ] {
+        let data = tempfile::tempdir().unwrap();
+        let prefs = WorkspacePrefs {
+            current: name.into(),
+            last: Some(SavedWorkspace::new(name, remembered).unwrap()),
+            saved: override_layout.map(|layout| SavedWorkspace::new(name, layout).unwrap()).into_iter().collect(),
+            lined_script_builtin: true,
+        };
+        prefs.save(&data.path().join(dock::WORKSPACES_FILE)).unwrap();
+        let mut d = Driver::launch(data.path());
+        assert_eq!((&*d.workspace(), &d.app().ui.dock), (name, opened));
+        d.menu("window.workspace.reset", json!({}));
+        assert_eq!(&d.app().ui.dock, reset);
+    }
+}
+
+#[test]
+fn fresh_editing_tabs_and_timeline_toolbar_work_by_keyboard() {
+    use egui::accesskit::{Role, Toggled};
+    let mut d = Driver::open(demo_session(), builder().with_size(egui::vec2(1200.0, 760.0)));
+    use PanelKind::*;
+    assert_eq!(d.app().ui.dock.visible_panels(), [Project, Program, Properties, Timeline]);
+    let _toolbar = d.harness.get_by_role_and_label(Role::Toolbar, "Timeline Toolbar");
+    let focus = |d: &mut Driver, id: &str| {
+        d.ok("ui.focus", json!({"id": id}));
+        d.frames(2);
+    };
+    let press = |d: &mut Driver, key: &str| {
+        d.ok("ui.key", json!({"key": key}));
+        d.frames(2);
+    };
+    press(&mut d, "Shift+2");
+    assert_eq!(d.app().ui.dock.visible_panels(), [Source, Program, Properties, Timeline]);
+    press(&mut d, "Shift+5");
+    assert_eq!(d.app().ui.dock.visible_panels(), [Source, Program, EffectControls, Timeline]);
+
+    focus(&mut d, "tools.Type");
+    press(&mut d, "Shift+F10");
+    assert!(d.harness.get_by_label("Type Tool   T").is_focused());
+    press(&mut d, "Tab");
+    assert!(d.harness.get_by_label("Vertical Type Tool").is_focused());
+    press(&mut d, "Enter");
+    assert_eq!(d.app().ui.tool, filmcraft_ui_egui::state::Tool::VerticalType);
+    assert!(d.harness.get_by_label("Vertical Type Tool").is_focused(), "focus returns to the tool group");
+    press(&mut d, "Shift+F10");
+    press(&mut d, "Escape");
+    assert!(d.harness.get_by_label("Vertical Type Tool").is_focused(), "Escape returns focus to the tool group");
+
+    let was_snapping = d.app().session.state.snapping;
+    focus(&mut d, "timeline.toggle.snap");
+    press(&mut d, "Space");
+    let snap = d.harness.get_by_role_and_label(Role::Button, "Snap in Timeline");
+    assert!(snap.is_focused());
+    assert_eq!(snap.accesskit_node().toggled(), Some(if was_snapping { Toggled::False } else { Toggled::True }));
+    assert_eq!(d.app().session.state.snapping, !was_snapping);
+    press(&mut d, "Tab");
+    assert!(d.harness.get_by_label("Linked Selection").is_focused());
 }
 
 #[test]
@@ -197,10 +269,10 @@ fn save_switch_reset_rename_delete_and_restart() {
     let data = data_dir("cycle");
     let mut d = Driver::launch(&data);
     assert_eq!(d.workspace(), "Editing");
-    assert!(d.shows(PanelKind::Metadata));
+    assert!(d.shows(PanelKind::EffectControls));
 
     // Save as New Workspace: the current layout under a new name, now the current workspace
-    d.ok("ui.panel.close", json!({"panel": "Metadata"}));
+    d.ok("ui.panel.close", json!({"panel": "EffectControls"}));
     assert_eq!(d.menu("window.workspace.saveAs", json!({"name": "Cutting"}))["workspace"], "Cutting");
     assert_eq!(d.workspace(), "Cutting");
     assert_eq!(saved_file(&data)["saved"][0]["name"], "Cutting");
@@ -242,13 +314,13 @@ fn save_switch_reset_rename_delete_and_restart() {
     assert!(d.shows(PanelKind::LumetriColor));
     d.ok("ui.set", json!({"workspace": "cutting"}));
     assert_eq!(d.workspace(), "Cutting");
-    assert!(!d.shows(PanelKind::Metadata) && !d.shows(PanelKind::LumetriColor));
+    assert!(!d.shows(PanelKind::EffectControls) && !d.shows(PanelKind::LumetriColor));
 
     // Reset to Saved Layout undoes changes made since the save
     d.ok("ui.panel.close", json!({"panel": "Project"}));
     assert!(!d.shows(PanelKind::Project));
     d.menu("window.workspace.reset", json!({}));
-    assert!(d.shows(PanelKind::Project) && !d.shows(PanelKind::Metadata));
+    assert!(d.shows(PanelKind::Project) && !d.shows(PanelKind::EffectControls));
 
     built_in_keeps_saved_changes_and_restores(&mut d);
 
@@ -262,7 +334,7 @@ fn save_switch_reset_rename_delete_and_restart() {
     // restart: the saved workspaces and the one in use come back
     let mut d = Driver::launch(&data);
     assert_eq!(d.workspace(), "Fine Cut");
-    assert!(!d.shows(PanelKind::Metadata));
+    assert!(!d.shows(PanelKind::EffectControls));
     assert!(d.workspaces_menu().iter().any(|(l, c)| l == "Fine Cut" && *c));
 
     // delete the current user workspace: back to Editing, gone from the menu and the file
@@ -281,8 +353,8 @@ fn the_layout_in_use_at_close_comes_back_without_saving() {
     let data = data_dir("remember");
     let mut d = Driver::launch(&data);
     assert_eq!(d.workspace(), "Editing");
-    assert!(d.shows(PanelKind::Metadata));
-    d.ok("ui.panel.close", json!({"panel": "Metadata"}));
+    assert!(d.shows(PanelKind::EffectControls));
+    d.ok("ui.panel.close", json!({"panel": "EffectControls"}));
     // the exit path is what remembers it
     eframe::App::on_exit(d.app());
     assert_eq!(saved_file(&data)["last"]["name"], "Editing");
@@ -291,9 +363,9 @@ fn the_layout_in_use_at_close_comes_back_without_saving() {
 
     let mut d = Driver::launch(&data);
     assert_eq!(d.workspace(), "Editing");
-    assert!(!d.shows(PanelKind::Metadata), "the layout in use at close comes back");
+    assert!(!d.shows(PanelKind::EffectControls), "the layout in use at close comes back");
     d.menu("window.workspace.reset", json!({}));
-    assert!(d.shows(PanelKind::Metadata), "Reset to Saved Layout returns to the saved layout");
+    assert!(d.shows(PanelKind::EffectControls), "Reset to Saved Layout returns to the saved layout");
 
     // closed in Color: Color comes back as it was, Editing opens its saved layout
     d.ok("ui.set", json!({"workspace": "Color"}));
@@ -305,7 +377,7 @@ fn the_layout_in_use_at_close_comes_back_without_saving() {
     assert_eq!(d.workspace(), "Color");
     assert!(!d.shows(PanelKind::LumetriScopes));
     d.ok("ui.set", json!({"workspace": "Editing"}));
-    assert!(d.shows(PanelKind::Metadata), "another workspace's remembered layout does not apply");
+    assert!(d.shows(PanelKind::EffectControls), "another workspace's remembered layout does not apply");
     let _ = std::fs::remove_dir_all(&data);
 }
 
@@ -358,33 +430,33 @@ fn a_current_workspace_that_names_none_keeps_the_remembered_layout() {
 fn a_saved_layout_wins_over_an_older_remembered_one() {
     let data = data_dir("remember-saved");
     let mut d = Driver::launch(&data);
-    d.ok("ui.panel.close", json!({"panel": "Metadata"}));
+    d.ok("ui.panel.close", json!({"panel": "EffectControls"}));
     d.app().remember_layout();
     assert!(saved_file(&data)["last"].is_object());
     drop(d);
 
     // save a different layout, then end without remembering (a crash): the saved layout comes back
     let mut d = Driver::launch(&data);
-    assert!(!d.shows(PanelKind::Metadata));
-    d.ok("ui.panel.close", json!({"panel": "Info"}));
-    d.ok("ui.panel.show", json!({"panel": "Metadata"}));
+    assert!(!d.shows(PanelKind::EffectControls));
+    d.ok("ui.panel.close", json!({"panel": "Properties"}));
+    d.ok("ui.panel.show", json!({"panel": "EffectControls"}));
     d.menu("window.workspace.saveChanges", json!({}));
     assert!(saved_file(&data)["last"].is_null(), "Save Changes drops the remembered layout");
     drop(d);
     let mut d = Driver::launch(&data);
-    assert!(d.shows(PanelKind::Metadata) && !d.shows(PanelKind::Info), "the saved layout, not the remembered one");
+    assert!(d.shows(PanelKind::EffectControls) && !d.shows(PanelKind::Properties), "the saved layout, not the remembered one");
 
     // Reset to Saved Layout drops it too
-    d.ok("ui.panel.close", json!({"panel": "Metadata"}));
+    d.ok("ui.panel.close", json!({"panel": "EffectControls"}));
     d.app().remember_layout();
     assert!(saved_file(&data)["last"].is_object());
     d.menu("window.workspace.reset", json!({}));
-    assert!(d.shows(PanelKind::Metadata));
+    assert!(d.shows(PanelKind::EffectControls));
     assert!(saved_file(&data)["last"].is_null(), "Reset to Saved Layout drops the remembered layout");
 
     // a rename keeps the remembered layout with its workspace; deleting the workspace drops it
     d.menu("window.workspace.saveAs", json!({"name": "Mine"}));
-    d.ok("ui.panel.close", json!({"panel": "Metadata"}));
+    d.ok("ui.panel.close", json!({"panel": "EffectControls"}));
     d.app().remember_layout();
     assert_eq!(saved_file(&data)["last"]["name"], "Mine");
     d.menu("window.workspace.rename", json!({"from": "Mine", "to": "Ours"}));
@@ -399,7 +471,7 @@ fn a_saved_layout_wins_over_an_older_remembered_one() {
 fn save_rename_and_delete_through_the_dialogs() {
     let data = data_dir("dialogs");
     let mut d = Driver::launch(&data);
-    d.ok("ui.panel.close", json!({"panel": "Metadata"}));
+    d.ok("ui.panel.close", json!({"panel": "EffectControls"}));
 
     // Save as New Workspace… asks for a name
     assert_eq!(d.menu("window.workspace.saveAs", json!({}))["dialog"], "saveWorkspace");
@@ -449,7 +521,7 @@ fn the_header_workspace_menu_saves_resets_and_opens_the_dialogs() {
     let data = data_dir("header");
     let mut d = Driver::launch(&data);
     let ws = d.workspace();
-    d.ok("ui.panel.close", json!({"panel": "Metadata"}));
+    d.ok("ui.panel.close", json!({"panel": "EffectControls"}));
 
     d.click("header.workspaceName");
     d.snapshot("header-menu");
@@ -457,12 +529,12 @@ fn the_header_workspace_menu_saves_resets_and_opens_the_dialogs() {
     assert!(!d.has("header.workspaces.saveChanges"), "the menu closes");
     assert_eq!(saved_file(&data)["saved"][0]["name"], json!(ws), "the layout is saved to the workspace in use");
 
-    d.ok("ui.panel.show", json!({"panel": "Metadata"}));
+    d.ok("ui.panel.show", json!({"panel": "EffectControls"}));
     d.frames(2);
-    assert!(d.shows(PanelKind::Metadata));
+    assert!(d.shows(PanelKind::EffectControls));
     d.click("header.workspaceName");
     d.click("header.workspaces.reset");
-    assert!(!d.shows(PanelKind::Metadata), "Reset to Saved Layout brings back the saved layout");
+    assert!(!d.shows(PanelKind::EffectControls), "Reset to Saved Layout brings back the saved layout");
     assert_eq!(d.workspace(), ws);
 
     d.click("header.workspaceName");

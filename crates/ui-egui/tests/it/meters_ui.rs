@@ -97,6 +97,7 @@ impl Driver {
 #[test]
 fn a_narrow_meter_panel_drops_the_readout_and_then_the_scale() {
     let mut d = Driver::demo();
+    d.ok("ui.set", json!({"workspace": "Learning"}));
     assert!(d.element("audioMeters.loudness").is_some(), "the readout at the default width");
     assert_eq!(d.label("audioMeters.scale").split(' ').count(), 20, "0 to -57 every 3 dB");
     d.meters_width(60.0);
@@ -117,6 +118,7 @@ fn a_narrow_meter_panel_drops_the_readout_and_then_the_scale() {
 #[test]
 fn the_meters_move_while_scrubbing() {
     let mut d = Driver::demo();
+    d.ok("ui.set", json!({"workspace": "Learning"}));
     assert_eq!(d.left_db(), -90.0, "silent before");
     let ruler = d.element("timeline.ruler").expect("the Timeline ruler");
     let r = &ruler["rect"];
