@@ -16,6 +16,7 @@ impl FilmcraftApp {
                     .chain(filmcraft_media::AUDIO_EXTENSIONS)
                     .chain(filmcraft_media::STILL_EXTENSIONS)
                     .chain(&["srt", "vtt", "scc", "edl", "xml", "fcpxml", "otio", "aaf", "omf", "prfpset"])
+                    .chain(&filmcraft_engine::PROJECT_EXTENSIONS)
                     .copied()
                     .collect();
                 let bin = params.get("bin").cloned();
