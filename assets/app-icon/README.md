@@ -1,4 +1,27 @@
-# FilmCraft app icon
+# Botanical app icon
+
+`botanical.png` and `botanical.svg` carry the original Night Garden background used by the Windows
+`.ico`, Linux hicolor assets, and browser favicon.
+
+## Botanical macOS artwork
+
+The Mac icon uses the five petal layers from Botanical's `Night Garden centered.icon`
+with the original plum gradient softened. In the background layer, each 8-bit RGB
+channel is scaled by 0.80, then offset by (2, 1, 5) to retain a deep plum base.
+[Botanical.icon](Botanical.icon) is the editable Icon Composer document. Each petal uses
+inside specular highlights, 50% refraction strength, 48% height and 35% translucency.
+Specular highlights are off on the plum group. Export the macOS Default appearance
+at 1024 pt, 1× with Design Generation 27 effects enabled.
+After conversion to sRGB, the 1024 px export is scaled to 824 px and centered on a
+transparent 1024 px canvas before generating the runtime PNG and the 16–1024 px
+representations packed with `iconutil`. Stable and Nightly share these assets.
+
+The README illustration uses the earlier full-bleed Night Garden export,
+`Botanical 2 - Icon Composer 4K.png` (SHA-256
+`a616ab6eb81b838ba7fd36b54716a5b579a6fbe5c312462ebcc64513c749a93d`).
+License is MIT OR Apache-2.0.
+
+## Upstream FilmCraft artwork
 
 **Creature:** an owl with ear tufts, in a frontal head-and-shoulders portrait. It is the template the
 other Crafting App icons follow.
@@ -36,9 +59,7 @@ the drawing to the three-colour palette and traces the ink. Licence: [LICENSE.tx
 | `filmcraft-macos-512.png` | runtime Dock icon on macOS (embedded by `apps/filmcraft/src/main.rs`) |
 | `filmcraft.icns` | macOS bundle icon (`CFBundleIconFile`) |
 | `filmcraft.ico` | Windows icon, 16–256 px (embedded in `filmcraft.exe` by `apps/filmcraft/build.rs`) |
-| `hicolor/<size>/apps/ai.storyteller.filmcraft.png`, `hicolor/scalable/…svg` | Linux icon theme, used by `packaging/linux/ai.storyteller.filmcraft.desktop` |
-
-The web app's `apps/filmcraft-web/web/favicon.png` (128 px) comes from the same artwork.
+| `hicolor/<size>/apps/ai.storyteller.filmcraft.png`, `hicolor/scalable/…svg` | Linux icon theme, used by the source-build desktop entry |
 
 ## How the icon reaches each OS
 
@@ -72,6 +93,4 @@ text.
 | `filmcraft-nightly-macos-512.png` | Runtime Dock icon on macOS |
 
 Input/output hashes and the palette recipe are recorded in
-[`nightly-provenance.json`](nightly-provenance.json). Stable source files are not recoloured:
-`packaging/macos/nightly.sh`, `packaging/linux/nightly.sh` and `packaging/windows/nightly.ps1`
-select these files, and nothing in the stable package does.
+[`nightly-provenance.json`](nightly-provenance.json). FilmCraft used these files for its nightly builds.

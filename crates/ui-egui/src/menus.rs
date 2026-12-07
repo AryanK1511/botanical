@@ -118,11 +118,6 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     uic!("multicam.editCamerasDialog", "Edit Cameras…", [], None),
     uic!("voiceover.recordToggle", "Voice-over Record", [], None),
     uic!("voiceover.settingsDialog", "Voice-Over Record Settings…", [], None),
-    // ids follow `ThemeKind`, labels follow Settings ▸ Appearance ▸ Color Theme (`darkest`, `dark`, `light`)
-    uic!("view.theme.dark", "Darkest", ["View", "Appearance"], None),
-    uic!("view.theme.medium", "Dark", ["View", "Appearance"], None),
-    uic!("view.theme.light", "Light", ["View", "Appearance"], None),
-    uic!("view.appearanceMode.next", "Next Appearance Mode", ["View", "Appearance"], None),
     uic!("window.workspace.editing", "Editing", ["Window", "Workspaces"], Some("Alt+Shift+1")),
     uic!("window.workspace.assembly", "Assembly", ["Window", "Workspaces"], Some("Alt+Shift+2")),
     uic!("window.workspace.color", "Color", ["Window", "Workspaces"], Some("Alt+Shift+3")),
@@ -160,17 +155,21 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     uic!("tool.type", "Type Tool", [], Some("T")),
     uic!("tool.verticalType", "Vertical Type Tool", [], None),
     uic!("mode.import", "Import", [], None),
+    uic!("mode.projects", "Projects", [], None),
+    uic!("app.projects.chooseFolder", "Choose Projects Folder…", [], None),
+    uic!("app.projects.import", "Import Project…", [], None),
+    uic!("app.projects.export", "Export Project…", [], None),
     uic!("mode.edit", "Edit", [], None),
     uic!("mode.export", "Export", ["File", "Export"], Some("Cmd+M")),
     uic!("help.discord", "Join the ArtCraft Discord…", ["Help"], None),
     uic!("help.website", "ArtCraft Website", ["Help"], None),
-    uic!("help.appPage", "FilmCraft on getartcraft.com", ["Help"], None),
-    uic!("help.github", "FilmCraft on GitHub", ["Help"], None),
+    uic!("help.appPage", "Botanical Project Page", ["Help"], None),
+    uic!("help.github", "Botanical on GitHub", ["Help"], None),
     uic!("help.reportIssue", "Report an Issue…", ["Help"], None),
     uic!("help.revealLogFiles", "Reveal Log Files…", ["Help"], None),
     uic!("help.systemCompatibilityReport", "System Compatibility Report…", ["Help"], None),
     uic!("app.checkForUpdates", "Check for Updates…", ["Help"], None),
-    uic!("app.about", "About FilmCraft", ["Help"], None),
+    uic!("app.about", "About Botanical", ["Help"], None),
     uic!("app.keyboardShortcuts", "Keyboard Shortcuts…", ["Edit"], Some("Cmd+Alt+K")),
     uic!("app.settings.general", "General…", ["Edit", "Preferences"], Some("Cmd+,")),
     uic!("app.settings.appearance", "Appearance…", ["Edit", "Preferences"], None),
@@ -621,6 +620,34 @@ pub fn invoke_command(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str, mut
             app.ui.mode = Mode::Import;
             return Ok(Value::Null);
         }
+        "mode.projects" => {
+            if app.session.project_library.enabled() {
+                app.session.flush_library_project().map_err(|e| e.to_string())?;
+                app.enter_projects(app.ui.mode != Mode::Projects || app.projects.editor_available);
+            } else {
+                app.set_mode(Mode::Import);
+            }
+            return Ok(Value::Null);
+        }
+        "app.projects.chooseFolder" => {
+            if !app.session.project_library.enabled() {
+                return Err(tl!("The Projects library is unavailable in this session.").into());
+            }
+            return crate::panels::projects::choose_folder(app);
+        }
+        "app.projects.import" => {
+            if !app.session.project_library.enabled() {
+                return Err(tl!("The Projects library is unavailable in this session.").into());
+            }
+            return crate::panels::projects::import_project_dialog(app);
+        }
+        "app.projects.export" => {
+            if !app.session.project_library.enabled() {
+                return Err(tl!("The Projects library is unavailable in this session.").into());
+            }
+            let path = params.get("path").and_then(Value::as_str).map(str::to_string);
+            return crate::panels::projects::export_project_dialog(app, path);
+        }
         "mode.edit" => {
             app.ui.mode = Mode::Edit;
             return Ok(Value::Null);
@@ -630,7 +657,10 @@ pub fn invoke_command(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str, mut
             return Ok(Value::Null);
         }
         "app.checkForUpdates" => {
-            let _ = crate::updates_ui::check(app);
+            if let Err(message) = crate::updates_ui::check(app) {
+                app.ui.status = message.clone();
+                return Err(message);
+            }
             return Ok(serde_json::Value::Null);
         }
         "app.about" => {
@@ -761,15 +791,6 @@ pub fn invoke_command(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str, mut
         }
         _ => {}
     }
-    if id == "view.appearanceMode.next" {
-        crate::panels::settings::cycle_appearance(app, ctx);
-        return Ok(json!({"appearanceMode": app.session.prefs.appearance.appearance_mode}));
-    }
-    if let Some(th) = id.strip_prefix("view.theme.") {
-        let k = crate::theme::ThemeKind::from_name(th).ok_or("unknown theme")?;
-        crate::panels::settings::set_theme(app, ctx, k);
-        return Ok(Value::Null);
-    }
     // File ▸ Open Recent
     if let Some(i) = id.strip_prefix("file.openRecent.") {
         let path = i.parse::<usize>().ok().and_then(|i| app.session.prefs.general.recent_projects.get(i).cloned()).ok_or("no such recent project")?;
@@ -808,6 +829,12 @@ pub fn invoke_command(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str, mut
         app.ui.status = e.clone();
     }
     if r.is_ok() {
+        if matches!(id, "file.closeProject" | "file.closeAllProjects") {
+            app.enter_projects(false);
+        }
+        if matches!(id, "projects.setFolder" | "projects.newFolder" | "projects.import" | "projects.rename") && app.ui.mode == Mode::Projects {
+            crate::panels::projects::refresh(app);
+        }
         let path = save_path.or_else(|| app.session.path.clone());
         if let Some(path) = path {
             saved_status(app, id, &path);
@@ -1086,11 +1113,20 @@ pub const MENUS: [&str; 9] = ["File", "Edit", "Clip", "Sequence", "Markers", "Gr
 /// Labels only the native macOS app menu shows, with no command in the menu tree behind them: the
 /// Settings submenu and the predefined Hide, Hide Others and Quit items. They are translated through
 /// the catalogs like menu labels (`apps/filmcraft/src/native_menu.rs`).
-pub const NATIVE_APP_MENU: [&str; 4] = ["Settings", "Hide FilmCraft", "Hide Others", "Quit FilmCraft"];
+pub const NATIVE_APP_MENU: [&str; 4] = ["Settings", "Hide Botanical", "Hide Others", "Quit Botanical"];
 
 pub fn menu_items(app: &FilmcraftApp) -> Vec<MenuItem> {
     let mut v = menu_items_for(&app.session);
+    // A native menu key equivalent runs before egui sees the key. Reflect the focused
+    // panel's bindings here too (e.g. Cmd+B is Split in Timeline and New Bin in Project).
+    let panel = app.ui.focused.context_name();
+    let scoped: Vec<_> = app.session.shortcuts.bindings.iter().filter(|b| b.panel.as_deref() == Some(panel)).collect();
     for it in &mut v {
+        if let Some(binding) = scoped.iter().find(|b| b.command == it.id) {
+            it.shortcut = Some(binding.keys.clone());
+        } else if scoped.iter().any(|b| it.shortcut.as_deref() == Some(b.keys.as_str())) {
+            it.shortcut = None;
+        }
         it.label = app.ui.language.tr(&it.label).to_string();
         match it.id.as_str() {
             "source.insert" | "source.overwrite" if crate::panels::script::example_visible(app) => it.enabled = false,

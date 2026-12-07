@@ -10,9 +10,11 @@
 /// prompt shows both, and an AppImage's menu entry gets the icon.
 #[cfg(not(target_arch = "wasm32"))]
 pub const UPDATE_APP: craft_update::app::App = craft_update::app::App {
-    icon_png: Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.filmcraft.png")),
-    accent: Some([0x8b, 0x5c, 0xf6]),
-    ..craft_update::suite::FILMCRAFT
+    icon_png: Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/io.github.aryank1511.botanical.png")),
+    accent: Some([0xb6, 0x9a, 0xf7]),
+    developer: "Botanical",
+    bundle_id_override: Some(os_window::APP_ID),
+    ..craft_update::app::App::new("botanical", "Botanical", "Video editor", "AryanK1511/botanical")
 };
 
 /// A literal UI string in the language the interface is drawn in (`i18n::t`). Only literals: the
@@ -77,7 +79,6 @@ mod shuttle;
 pub mod source_playback;
 pub mod state;
 pub mod theme;
-mod theme_favorites;
 pub mod updates_ui;
 pub mod widgets;
 
@@ -96,7 +97,7 @@ use dock::{LayoutExt as _, PanelKind};
 use frames::{FrameKey, FrameServer, Target};
 use native_dialogs::FileDialog;
 use state::UiState;
-use theme::{ThemeKind, Tokens};
+use theme::Tokens;
 
 mod app;
 mod audio;
@@ -107,7 +108,7 @@ mod raw_input;
 use audio::shuttle_mix_rate;
 pub use audio::{AUDIO_RETRY_S, AUDIO_STALL_S, playback_mix};
 pub use gpu::{gpu_compositor_unsupported, software_rasterizer};
-pub use hooks::{AudioDevices, AudioOut, ClipboardMedia, HostHooks, RelinkHint, SystemThemeFn};
+pub use hooks::{AudioDevices, AudioOut, ClipboardMedia, HostHooks, RelinkHint};
 pub(crate) use raw_input::drop_native_input;
 
 pub use ime_reset::install_ime_reset_callbacks;
@@ -233,6 +234,7 @@ pub struct FilmcraftApp {
     pub dialog: Option<Dialog>,
     pub(crate) updates_rt: updates_ui::Runtime,
     pub file_dialogs: panels::file_dialogs::FileDialogState,
+    pub(crate) projects: panels::projects::Projects,
     /// The native file dialog the host is showing ([`Self::pick`]).
     native_dialog: Option<native_dialogs::PendingDialog>,
     /// A save dialog's answer waiting for Replace or Cancel ([`native_dialogs`]).

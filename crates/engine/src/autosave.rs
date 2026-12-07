@@ -6,7 +6,7 @@
 //! Optionally the project file itself is saved too.
 //!
 //! **Recovery journal** (FilmCraft addition): while the project has unsaved changes, a snapshot is
-//! written to `<data dir>/Recovery/<session>/snapshot.fcproj` shortly after each change (debounced,
+//! written to `<data dir>/Recovery/<session>/snapshot.botproj` shortly after each change (debounced,
 //! and at least every *N* seconds while edits keep coming). Each running app holds an OS lock on
 //! `<session>/lock`; when the process dies (crash, `kill -9`, power cut) the lock is released, so on
 //! the next launch any session directory whose lock can be taken and that holds a snapshot is a
@@ -408,7 +408,6 @@ impl Preferences {
         self.playback.postroll_seconds = secs(self.playback.postroll_seconds);
         self.trim.large_trim_offset = self.trim.large_trim_offset.clamp(1, 1000);
         self.labels.sanitize_labels();
-        self.appearance.sync_color_theme();
         self.version = settings::PREFS_VERSION;
     }
 
@@ -449,6 +448,9 @@ impl Preferences {
 
     /// Set one key (type-checked against the schema, values clamped to their ranges).
     pub fn set(&mut self, key: &str, value: Value) -> Result<(), String> {
+        if key == crate::project_library::FOLDER_PREF {
+            return Err("Use Projects to change the library folder.".into());
+        }
         let mut v = self.to_value();
         let mut slot = &mut v;
         for k in key.split('.') {
@@ -471,12 +473,6 @@ impl Preferences {
         let _: Preferences = serde_json::from_value(v.clone()).map_err(|e| format!("`{key}`: {e}"))?;
         settings::sanitize(&mut v, &Self::default().to_value());
         let mut p: Preferences = serde_json::from_value(v).map_err(|e| format!("`{key}`: {e}"))?;
-        // Old clients that set the single Color Theme still pick the theme they name (before
-        // `clamp`, which brings `colorTheme` back in line with the mode and theme choices).
-        if key == "appearance.colorTheme" {
-            let theme = p.appearance.color_theme.clone();
-            p.appearance.select_theme(&theme);
-        }
         p.clamp();
         *self = p;
         Ok(())
@@ -528,8 +524,8 @@ pub fn data_dir_override() -> Option<&'static Path> {
 /// The data directory. A selected private root ([`set_data_dir_override`]) wins; otherwise
 /// `FILMCRAFT_DATA_DIR` overrides; a portable install ([`PORTABLE_MARKER`] next to the executable)
 /// uses `<exe dir>/data`; otherwise the per-user directory:
-/// macOS `~/Library/Application Support/FilmCraft`, Windows `%APPDATA%\FilmCraft`,
-/// elsewhere `$XDG_DATA_HOME/filmcraft` or `~/.local/share/filmcraft`.
+/// macOS `~/Library/Application Support/Botanical`, Windows `%APPDATA%\Botanical`,
+/// elsewhere `$XDG_DATA_HOME/botanical` or `~/.local/share/botanical`.
 pub fn default_data_dir() -> Option<PathBuf> {
     if let Some(root) = data_dir_override() {
         return Some(root.to_path_buf());
@@ -542,12 +538,12 @@ pub fn default_data_dir() -> Option<PathBuf> {
         return Some(d);
     }
     if cfg!(target_os = "macos") {
-        return env("HOME").map(|h| h.join("Library/Application Support/FilmCraft"));
+        return env("HOME").map(|h| h.join("Library/Application Support/Botanical"));
     }
     if cfg!(windows) {
-        return env("APPDATA").map(|h| h.join("FilmCraft"));
+        return env("APPDATA").map(|h| h.join("Botanical"));
     }
-    env("XDG_DATA_HOME").map(|d| d.join("filmcraft")).or_else(|| env("HOME").map(|h| h.join(".local/share/filmcraft")))
+    env("XDG_DATA_HOME").map(|d| d.join("botanical")).or_else(|| env("HOME").map(|h| h.join(".local/share/botanical")))
 }
 
 pub fn unix_now() -> i64 {
@@ -556,7 +552,7 @@ pub fn unix_now() -> i64 {
 
 // ------------------------------------------------------------------ recovery candidates
 
-/// Snapshot meta written next to `snapshot.fcproj`.
+/// Snapshot meta written next to `snapshot.botproj`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct JournalMeta {
@@ -584,7 +580,7 @@ pub struct RecoveryCandidate {
     pub meta: JournalMeta,
 }
 
-const SNAPSHOT: &str = "snapshot.fcproj";
+const SNAPSHOT: &str = "snapshot.botproj";
 const META: &str = "session.json";
 const LOCK: &str = "lock";
 
@@ -664,6 +660,7 @@ pub(crate) struct Sent {
     pub revision: u64,
     pub saved_revision: u64,
     pub path: Option<String>,
+    pub library_managed: bool,
 }
 
 struct Snapshot {
@@ -672,6 +669,7 @@ struct Snapshot {
     media: Arc<crate::MediaPool>,
     revision: u64,
     path: Option<String>,
+    library_managed: bool,
 }
 
 enum Msg {
@@ -819,8 +817,8 @@ impl Persistence {
         })
     }
 
-    pub(crate) fn send_dirty(&self, project: Arc<Project>, media: Arc<crate::MediaPool>, revision: u64, path: Option<String>) {
-        self.send(Msg::Dirty(Snapshot { project, media, revision, path }));
+    pub(crate) fn send_dirty(&self, project: Arc<Project>, media: Arc<crate::MediaPool>, state: &Sent) {
+        self.send(Msg::Dirty(Snapshot { project, media, revision: state.revision, path: state.path.clone(), library_managed: state.library_managed }));
     }
 
     pub(crate) fn send_clean(&self) {
@@ -1137,6 +1135,7 @@ impl Worker {
                 self.autosaved = s.revision;
                 let _ = self.events.send(WorkerEvent::AutoSaved { path: path.clone(), revision: s.revision, unix, serialize_ms, write_ms, bytes: bytes.len() });
                 if self.prefs.save_current_project
+                    && !s.library_managed
                     && let Some(p) = &s.path
                 {
                     let stored = crate::doc_path::project_for_document(&s.project, Some(p.as_str()), |x| s.media.follow(x));

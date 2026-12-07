@@ -1,7 +1,8 @@
 # Project files
 
-FilmCraft projects are `.fcproj` files: UTF-8 JSON with an explicit schema version. Reading and
-writing them is `crates/format` (`filmcraft-format`); the engine's `file.*` commands use it.
+Botanical saves new projects as `.botproj` and can open FilmCraft projects with the `.fcproj` extension.
+Save writes to the open file. Save As suggests a `.botproj` copy beside it. Both extensions use
+UTF-8 JSON with an explicit schema version, read and written by the `filmcraft-format` crate.
 
 ## Format
 
@@ -9,7 +10,7 @@ writing them is `crates/format` (`filmcraft-format`); the engine's `file.*` comm
 {
   "format": "filmcraft.project",
   "schema_version": 19,
-  "generator": "FilmCraft 0.12.0",
+  "generator": "Botanical 0.0.0",
   "project": { "name": "…", "settings": { … }, "root": { … }, "items": { … }, "next_id": 48 },
   "view": { "open_sequences": [21, 50], "active_sequence": 50, "sequences": { "21": { "pps": 40.0, "scroll": 0.0, … } } }
 }
@@ -27,7 +28,7 @@ writing them is `crates/format` (`filmcraft-format`); the engine's `file.*` comm
   project restores its sequence view when the Timeline preference "Restore open sequences when opening projects"
   is on. Lined Script independently restores its open tabs in order and its active tab. In
   `script_tabs`, a null tab ID represents Help. Help edits live only in memory. Older builds
-  ignore unfamiliar view fields. On load, FilmCraft drops missing or mismatched tab IDs, clamps
+  ignore unfamiliar view fields. On load, Botanical drops missing or mismatched tab IDs, clamps
   view values to their supported ranges, and snaps each playhead to a frame of its sequence.
   A project with an unreadable or missing view opens on its first sequence and the Help script.
 - A coordinate of an effect's point parameter may be `null`. Point parameters use NaN for "auto"
@@ -160,9 +161,23 @@ Every write of a project file, auto-save, recovery snapshot or preferences file 
 A crash, `kill -9` or power cut at any point leaves either the complete old file or the complete new
 one. If a step fails, the temp file is removed and the old file is untouched.
 
-Atomic writes keep the file whole, but they don't merge: of two sessions that opened the same project,
-the one that saves last replaces what the other saved. `filmcraft-cli --save` runs take turns on a lock
-to avoid that ([agents.md](agents.md)); the desktop app and `mcp` sessions don't.
+Atomic writes keep the file whole. For Projects library files, Botanical checks that the file still
+matches the last version it opened or saved. It takes the same file lock that `botanical-cli --save`
+uses ([agents.md](agents.md)). If the file changed since you opened it, use **Save As…** to keep your
+edits in a new file. For files outside the library, manual saves still replace the saved version.
+
+## Projects
+
+The desktop app opens Projects when the **At Startup** preference is **Show Home**. The library
+starts in `Documents/Botanical Projects`. **New Project** creates the folder if needed, saves a draft
+with a unique name and opens the editor. An untouched draft remains available when you close it.
+**Choose Projects Folder…** selects another folder. The library searches its subfolders and shows
+files by last modified time. Recently used files outside that folder appear separately.
+
+Library projects save to their own `.botproj` shortly after editing stops and before you return to
+Projects, switch documents or quit. If saving fails, Botanical keeps the edit open so you can retry,
+save it to a new location, or cancel the transition. **Open Project…** also opens files outside the
+library (including legacy `.fcproj` files), where the usual manual save and Auto Save preferences apply.
 
 ## Commands
 
@@ -175,10 +190,10 @@ to avoid that ([agents.md](agents.md)); the desktop app and `mcp` sessions don't
 | `file.open {path}` | File ▸ Open Project… (⌘O) | returns `{schemaVersion, migrated}` |
 
 In the UI, Save / Save As / Save a Copy without a `path` show a file dialog.
-Open Project… shows one too. In the desktop app, when the current project has unsaved changes, it
-then asks *"Save changes to 'X' before closing?"* with **Cancel**, **Don't Save** and **Save**, and
-the chosen project opens after Save or Don't Save. File ▸ Open Recent and the Recent list on Home
-ask the same way.
+Open Project… shows one too. Opening another project with unsaved changes outside the library
+offers **Cancel**, **Don't Save** and **Save**. For library projects, Botanical saves first and
+only prompts if there is a save error. File ▸ Open Recent and the Projects screen follow the
+same rules.
 
 ## Auto Save
 
@@ -316,8 +331,8 @@ opens the dialog on a page.
 
 | Category | Takes effect |
 |---|---|
-| General | At Startup (Show Home = demo project, Open Most Recent, empty project; recent projects are remembered on open/save), Show Tool Tips |
-| Appearance | Appearance Mode `appearanceMode` (`auto` = Sync with system / `dark` (default) / `light`; the header button and View ▸ Appearance ▸ Next Appearance Mode cycle it), Dark Theme `darkTheme` (`darkest` (default) / `dark`), Light Theme `lightTheme` (`light`), highlight colour, accessible contrast. `colorTheme` (Darkest / Dark / Light) is legacy input: setting it (older files and clients, View ▸ Appearance ▸ a theme) selects that theme and fixes the mode to its family; a file without `appearanceMode` migrates to its theme's fixed mode. It is kept in line with the choices: the theme a fixed mode shows, the dark theme in Auto |
+| General | At Startup (Show Home opens Projects, Open Most Recent opens a remembered project, Start with Empty Project opens the editor), Show Tool Tips |
+| Appearance | Accessible contrast, highlight color, UI scale, and animations. The editor uses the dark Night Garden palette with Botanical lavender (`#b69af7`) as the default highlight. Older preference files adopt lavender if they stored the previous default blue. Other custom highlights are preserved. |
 | Audio | Automatch Time, Large Volume Adjustment, automation keyframe thinning (linear, minimum time) |
 | Audio Hardware | device class (cpal host), output device, I/O buffer size, sample rate, force document rate, Output Mapping (programme L/R → device channels) |
 | Auto Save | the auto-save ring and the crash-recovery journal |

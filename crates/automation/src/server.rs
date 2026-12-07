@@ -233,7 +233,10 @@ impl FilmcraftMcp {
 
     /// Run an engine command on whichever backend.
     pub async fn run(&self, id: &str, params: Value) -> Result<Value, AutomationError> {
-        match &*self.backend {
+        if projects_command(id) {
+            return Err(AutomationError::Other("Projects library commands require direct desktop control.".into()));
+        }
+        let mut result = match &*self.backend {
             Backend::Headless(s) => {
                 let s = s.clone();
                 let id = id.to_string();
@@ -246,7 +249,13 @@ impl FilmcraftMcp {
                 .map_err(join_error)?
             }
             Backend::Bridge(b) => b.execute(id, params).await,
+        }?;
+        if id == "command.list"
+            && let Some(commands) = result.as_array_mut()
+        {
+            commands.retain(|command| !command["id"].as_str().is_some_and(projects_command));
         }
+        Ok(result)
     }
 
     /// The project tree plus the active sequence (null when there is none).
@@ -277,13 +286,22 @@ impl FilmcraftMcp {
     }
 
     async fn ui(&self, method: &str, params: Value) -> Result<CallToolResult, McpError> {
+        if matches!(method, "engine.execute" | "ui.menu.invoke") && (params["command"].as_str().or_else(|| params["id"].as_str())).is_some_and(projects_command)
+            || method == "ui.set" && params["mode"].as_str().is_some_and(|mode| mode.eq_ignore_ascii_case("projects"))
+        {
+            return Ok(fail("Projects library commands require direct desktop control."));
+        }
         match self.bridge_client() {
             Some(b) => wrap(b.call(method, params).await),
             None => Ok(fail(
-                "this tool drives the live app: run `filmcraft-cli mcp --bridge 127.0.0.1:<port>` with the app started as `filmcraft --control <port>`",
+                "this tool drives the live app: run `botanical-cli mcp --bridge 127.0.0.1:<port>` with the app started as `botanical --control <port>`",
             )),
         }
     }
+}
+
+fn projects_command(id: &str) -> bool {
+    id.starts_with("projects.") || id == "mode.projects" || id.starts_with("app.projects.")
 }
 
 #[tool_router]
@@ -563,7 +581,7 @@ impl FilmcraftMcp {
             }
             Err(_) => bytes,
         };
-        Ok(png_result(&bytes, "screenshot of the live FilmCraft window"))
+        Ok(png_result(&bytes, "screenshot of the live Botanical window"))
     }
 }
 
@@ -579,7 +597,7 @@ impl FilmcraftMcp {
     }
 }
 
-const INSTRUCTIONS: &str = "FilmCraft video editor (Premiere Pro-class). Every edit is an engine command: `command_list` to discover ids/params, `command_run` to execute (undoable; `command_batch` runs several). `doc_inspect` (or `project_inspect`/`sequence_inspect`) returns ids you can pass to commands; `render_preview` shows the result. In bridge mode the `ui_*` tools drive the live app: `ui_elements` lists clickable ids, `ui_click`/`ui_drag`/`ui_key` operate it, `ui_screenshot` shows it. Time is in ticks: 254016000000 per second (commands also accept `seconds`, `frame` or `timecode`).";
+const INSTRUCTIONS: &str = "Botanical video editor. Every edit is an engine command: `command_list` to discover ids/params, `command_run` to execute (undoable; `command_batch` runs several). `doc_inspect` (or `project_inspect`/`sequence_inspect`) returns ids you can pass to commands; `render_preview` shows the result. In bridge mode the `ui_*` tools drive the live app: `ui_elements` lists clickable ids, `ui_click`/`ui_drag`/`ui_key` operate it, `ui_screenshot` shows it. Time is in ticks: 254016000000 per second (commands also accept `seconds`, `frame` or `timecode`).";
 
 /// Resources: the project (as `doc_inspect`) and the command catalog (as `command_list`).
 const DOCUMENT_URI: &str = "filmcraft://document";

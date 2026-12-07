@@ -1,11 +1,11 @@
 //! FilmCraft desktop app.
 //!
-//! Usage: `filmcraft [--control <port>] [--demo|--empty] [--recover|--no-recover] [--data-dir <dir>]
-//! [project.fcproj | media files…]`; `--help` prints the options, `--version` the version. An
+//! Usage: `botanical [--control <port>] [--demo|--empty] [--recover|--no-recover] [--data-dir <dir>]
+//! [project.botproj | media files…]`; `--help` prints the options, `--version` the version. An
 //! unknown option is an error (exit code 2), not a file to open.
 //!
 //! Without a project, `--demo` or `--empty`, Settings ▸ General ▸ At Startup decides: Show Home
-//! (the demo project), Open Most Recent, or an empty project.
+//! (Projects), Open Most Recent, or an empty project.
 //!
 //! `--control <port>` (or `FILMCRAFT_CONTROL_PORT`) starts a localhost JSON-lines control server;
 //! `FILMCRAFT_CONTROL_TOKEN` is required (see `docs/control-protocol.md`).
@@ -18,13 +18,12 @@
 //! asking, `--no-recover` starts without asking (the changes stay available via File ▸ Recover
 //! Unsaved Changes…).
 //!
-//! `log` records go to standard error and `<data dir>/Logs/filmcraft.log` (`RUST_LOG` sets the
+//! `log` records go to standard error and `<data dir>/Logs/botanical.log` (`RUST_LOG` sets the
 //! levels); see [`logging`].
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable))]
 
 mod app_nap;
-mod appearance;
 mod args;
 mod audio;
 mod audio_in;
@@ -62,11 +61,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 fn app_icon() -> egui::IconData {
     #[cfg(target_os = "macos")]
     let (stable, nightly): (&[u8], &[u8]) =
-        (include_bytes!("../../../assets/app-icon/filmcraft-macos-512.png"), include_bytes!("../../../assets/app-icon/filmcraft-nightly-macos-512.png"));
+        (include_bytes!("../../../assets/app-icon/botanical-macos-512.png"), include_bytes!("../../../assets/app-icon/botanical-nightly-macos-512.png"));
     #[cfg(not(target_os = "macos"))]
     let (stable, nightly): (&[u8], &[u8]) = (
-        include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.filmcraft.png"),
-        include_bytes!("../../../assets/app-icon/filmcraft-nightly.png"),
+        include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/io.github.aryank1511.botanical.png"),
+        include_bytes!("../../../assets/app-icon/botanical-nightly.png"),
     );
     let png = if build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1 { nightly } else { stable };
     eframe::icon_data::from_png_bytes(png).unwrap_or_default()
@@ -121,7 +120,7 @@ fn report_launch_profile_error(error: &str) {
         || (cfg!(target_os = "linux") && ["DISPLAY", "WAYLAND_DISPLAY"].into_iter().any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty())));
     if refusal_dialog(build_flavor::COMPILED, desktop_session, cfg!(target_os = "macos")) {
         if let Err(error) = initialize_nightly_process_identity() {
-            eprintln!("filmcraft launch profile: {error}");
+            eprintln!("botanical launch profile: {error}");
             return;
         }
         let _ = rfd::MessageDialog::new()
@@ -142,7 +141,7 @@ fn prepare_launch() -> Option<Vec<std::ffi::OsString>> {
     // Bare version queries do not resolve a profile or depend on HOME/LOCALAPPDATA.
     if build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1 && matches!(argv.as_slice(), [arg] if arg == "--version" || arg == "-V") {
         use std::io::Write as _;
-        let _ = writeln!(std::io::stdout(), "FilmCraft {}", build_flavor::version(build_flavor::COMPILED, version_text()));
+        let _ = writeln!(std::io::stdout(), "Botanical {}", build_flavor::version(build_flavor::COMPILED, version_text()));
         return None;
     }
     // The graphics test child is an internal re-entry of this same program
@@ -158,7 +157,7 @@ fn prepare_launch() -> Option<Vec<std::ffi::OsString>> {
     // -- --version`: answered before process identity, logging or any window.
     if build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1 && !internal && early.is_version_query() {
         use std::io::Write as _;
-        let _ = writeln!(std::io::stdout(), "FilmCraft {}", build_flavor::version(build_flavor::COMPILED, version_text()));
+        let _ = writeln!(std::io::stdout(), "Botanical {}", build_flavor::version(build_flavor::COMPILED, version_text()));
         return None;
     }
     if let Err(error) = initialize_nightly_process_identity() {
@@ -200,10 +199,10 @@ fn nightly_cli_override_error(nightly: bool, launch: &Launch) -> Option<&'static
         return None;
     }
     if launch.control_port.is_some() || launch.control_input_only {
-        return Some("filmcraft: a nightly-v1 start does not start the stable control server; drive FilmCraft Nightly through ArtCraft Launcher");
+        return Some("botanical: a nightly-v1 start does not start the stable control server; drive Botanical Nightly through ArtCraft Launcher");
     }
     if launch.data_dir.is_some() {
-        return Some("filmcraft: nightly-v1 cannot be combined with --data-dir; use --launch-profile nightly-v1 --profile-root <dir>");
+        return Some("botanical: nightly-v1 cannot be combined with --data-dir; use --launch-profile nightly-v1 --profile-root <dir>");
     }
     None
 }
@@ -248,11 +247,11 @@ fn main() -> eframe::Result {
             return Ok(());
         }
         Ok(Cli::Version) => {
-            tell(&format!("filmcraft {}\n", version_text()), false);
+            tell(&format!("botanical {}\n", version_text()), false);
             return Ok(());
         }
         Err(e) => {
-            tell(&format!("filmcraft: {e}\n\n{}", args::USAGE), true);
+            tell(&format!("botanical: {e}\n\n{}", args::USAGE), true);
             std::process::exit(2);
         }
     };
@@ -301,7 +300,7 @@ fn main() -> eframe::Result {
         log::error!("{msg}");
         filmcraft_ui_egui::crash::record(&msg);
         graphics.abandon();
-        let _ = rfd::MessageDialog::new().set_title("FilmCraft").set_description(&msg).set_level(rfd::MessageLevel::Error).show();
+        let _ = rfd::MessageDialog::new().set_title("Botanical").set_description(&msg).set_level(rfd::MessageLevel::Error).show();
         std::process::exit(1);
     }
     // The GPU export renderer creates its own wgpu instance with every backend; after a start
@@ -373,7 +372,7 @@ fn main() -> eframe::Result {
                     nightly_session::release(&nightly_session);
                     match relaunch(graphics.mode()) {
                         Ok(code) => std::process::exit(code),
-                        Err(e) => log::error!("can't start FilmCraft again in graphics mode {}: {e}", graphics.mode().name()),
+                        Err(e) => log::error!("can't start Botanical again in graphics mode {}: {e}", graphics.mode().name()),
                     }
                 }
                 Err(eframe::Error::AppCreation(what.into()))
@@ -416,7 +415,7 @@ fn main() -> eframe::Result {
         }
         log::error!("{msg}");
         filmcraft_ui_egui::crash::record(&msg);
-        let _ = rfd::MessageDialog::new().set_title("FilmCraft").set_description(&msg).set_level(rfd::MessageLevel::Error).show();
+        let _ = rfd::MessageDialog::new().set_title("Botanical").set_description(&msg).set_level(rfd::MessageLevel::Error).show();
     }
     started
 }
@@ -432,7 +431,7 @@ fn relaunch(mode: graphics::Mode) -> std::io::Result<i32> {
         Some(image) => std::path::PathBuf::from(image),
         None => std::env::current_exe()?,
     };
-    log::warn!("starting FilmCraft again in graphics mode {}", mode.name());
+    log::warn!("starting Botanical again in graphics mode {}", mode.name());
     let status = std::process::Command::new(exe).args(relaunch_args(std::env::args_os().skip(1), mode)).env(RELAUNCHED, "1").status()?;
     Ok(status.code().unwrap_or(1))
 }
@@ -477,7 +476,7 @@ fn native_options(agent: bool) -> eframe::NativeOptions {
             // Started for an agent (`--control`): open without taking the user's keyboard focus.
             .with_active(!agent)
             .with_icon(app_icon())
-            // Wayland matches the window to `packaging/linux/ai.storyteller.filmcraft.desktop`.
+            // Wayland matches the window to a desktop entry with this app ID.
             .with_app_id(filmcraft_ui_egui::os_window::app_id()),
         event_loop_builder: agent_event_loop(agent),
         ..Default::default()
@@ -538,6 +537,8 @@ fn app_creator(
             }),
         );
         let mut session = Session::default();
+        let default_projects = session.services.home_dir().map(|home| std::path::PathBuf::from(home).join("Documents").join("Botanical Projects"));
+        session.project_library.enable(default_projects);
         if let Some(dir) = data_dir.clone().or_else(default_data_dir) {
             let mut cfg = AutosaveConfig::new(dir);
             cfg.local_offset = local_offset;
@@ -548,6 +549,7 @@ fn app_creator(
         // voice-over recording reads the microphone through cpal
         session.voiceover.input = Some(Box::new(audio_in::CpalIn::new(&session.prefs.audio_hardware.device_class)));
         let (project, media) = args::project_and_media(&files);
+        let show_projects = !startup_flag && files.is_empty() && session.prefs.general.at_startup == "showHome";
         if let Some(p) = project {
             if let Err(e) = session.execute("file.open", json!({"path": p})) {
                 log::error!("{e}");
@@ -566,12 +568,13 @@ fn app_creator(
                 }
             }
         } else if !startup_flag && session.prefs.general.at_startup == "emptyProject" {
-        } else if demo {
+        } else if demo && !show_projects {
             let _ = session.execute("file.openDemoProject", json!({}));
         }
         if !media.is_empty() {
             let _ = session.execute("file.import", json!({"paths": media}));
         }
+        let epoch = session.document_epoch;
         if recover == Some(true) && !session.recovery_candidates().is_empty() {
             let id = session.recovery_candidates()[0].id.clone();
             match session.execute("file.recover", json!({"id": id})) {
@@ -579,23 +582,25 @@ fn app_creator(
                 Err(e) => log::error!("recovery failed: {e}"),
             }
         }
+        let recovered = session.document_epoch != epoch;
         let mut app = FilmcraftApp::new(session);
-        app.set_startup_update_check(session_notice.is_none());
-        if let Some(health) = session_notice {
-            // Updated by ArtCraft Launcher, never by the stable updater.
-            app.disable_updates();
-            if health.previous_unclean || health.warning {
-                let message = if health.previous_unclean {
-                    "The previous FilmCraft Nightly session did not finish normally. You can report a problem from About. No diagnostics have been sent."
-                } else {
-                    "FilmCraft Nightly could not record session health in its private profile. You can still edit, but abnormal-exit detection is unavailable."
-                };
-                let mut notice = filmcraft_ui_egui::notices::Notice::new(filmcraft_ui_egui::os_window::name(), vec![message.to_owned()]);
-                // Cleared only once a kept pass drew the notice: closing before that keeps the
-                // interruption record for the next launch instead of dropping it unseen.
-                notice.shown = Some(health.shown.clone());
-                app.notice = Some(notice);
-            }
+        if show_projects && !recovered {
+            app.enter_projects(false);
+        }
+        app.disable_updates();
+        if let Some(health) = session_notice
+            && (health.previous_unclean || health.warning)
+        {
+            let message = if health.previous_unclean {
+                "The previous Botanical Nightly session did not finish normally. You can report a problem from About. No diagnostics have been sent."
+            } else {
+                "Botanical Nightly could not record session health in its private profile. You can still edit, but abnormal-exit detection is unavailable."
+            };
+            let mut notice = filmcraft_ui_egui::notices::Notice::new(filmcraft_ui_egui::os_window::name(), vec![message.to_owned()]);
+            // Cleared only once a kept pass drew the notice: closing before that keeps the
+            // interruption record for the next launch instead of dropping it unseen.
+            notice.shown = Some(health.shown.clone());
+            app.notice = Some(notice);
         }
         app.graphics_notice = notice;
         if recover == Some(false) {
@@ -631,11 +636,14 @@ fn app_creator(
                 .map(|p| p.to_string_lossy().to_string())
         }));
         app.hooks.pick_save = Some(Box::new(|name: &str| {
-            rfd::FileDialog::new()
-                .add_filter(filmcraft_ui_egui::i18n::t("FilmCraft Project"), &file_filters::extensions(&["fcproj"]))
-                .set_file_name(name)
-                .save_file()
-                .map(|p| p.to_string_lossy().to_string())
+            let path = std::path::Path::new(name);
+            let mut dialog = rfd::FileDialog::new()
+                .add_filter(filmcraft_ui_egui::i18n::t("Botanical Project"), &file_filters::extensions(&[filmcraft_engine::PROJECT_EXTENSION]))
+                .set_file_name(path.file_name().map_or(name.into(), std::ffi::OsStr::to_string_lossy));
+            if let Some(dir) = path.parent().filter(|d| d.is_dir()) {
+                dialog = dialog.set_directory(dir);
+            }
+            dialog.save_file().map(|p| p.to_string_lossy().to_string())
         }));
         app.hooks.pick_save_as = Some(Box::new(|filter: &str, exts: &[&str], name: &str| {
             // a full path (Quick Export, Export mode) opens the dialog in its folder
@@ -668,9 +676,6 @@ fn app_creator(
         // Settings ▸ General ▸ Interface Language ▸ System Language (#218).
         app.hooks.cursor_screen_position = Some(Box::new(filmcraft_platform::cursor::cursor_screen_position));
         app.hooks.system_languages = Some(Box::new(|| sys_locale::get_locales().collect()));
-        // Settings ▸ Appearance ▸ Appearance Mode ▸ Sync with system on Linux desktops whose
-        // compositor reports no theme to winit (no polling: see appearance.rs).
-        app.hooks.system_theme = appearance::service();
         app.hooks.raise_without_focus = Some(Box::new(|| {
             window_raise::raise_without_focus();
         }));
@@ -682,7 +687,7 @@ fn app_creator(
         }));
         app.hooks.pick_open_project = Some(Box::new(|| {
             rfd::FileDialog::new()
-                .add_filter(filmcraft_ui_egui::i18n::t("FilmCraft Project"), &file_filters::extensions(&["fcproj"]))
+                .add_filter(filmcraft_ui_egui::i18n::t("Botanical Project"), &file_filters::extensions(&filmcraft_engine::PROJECT_EXTENSIONS))
                 // #1644: where the system MIME database doesn't know `.fcproj`, the project
                 // filter hides every saved project; "All files" keeps them reachable.
                 .add_filter(filmcraft_ui_egui::i18n::t("All files"), &file_filters::all_files())
@@ -847,7 +852,7 @@ fn run_dialog_off_thread(dialog: filmcraft_ui_egui::native_dialogs::FileDialog) 
     use filmcraft_ui_egui::native_dialogs::FileDialog;
     let t = |s: &str| filmcraft_ui_egui::i18n::t(s).to_string();
     let media = t("Media");
-    let project = t("FilmCraft Project");
+    let project = t("Botanical Project");
     let all_files = t("All files");
     let all_files_exts = file_filters::all_files();
     let project_exts = project_patterns();
@@ -872,7 +877,14 @@ fn run_dialog_off_thread(dialog: filmcraft_ui_egui::native_dialogs::FileDialog) 
                     .into_iter()
                     .collect(),
                 FileDialog::SaveProject { name } => {
-                    rfd::FileDialog::new().add_filter(&project, &project_exts).set_file_name(name).save_file().map(path).into_iter().collect()
+                    let suggested = std::path::Path::new(&name);
+                    let mut picker = rfd::FileDialog::new()
+                        .add_filter(&project, &file_filters::extensions(&[filmcraft_engine::PROJECT_EXTENSION]))
+                        .set_file_name(suggested.file_name().map_or(name.as_str().into(), std::ffi::OsStr::to_string_lossy));
+                    if let Some(dir) = suggested.parent().filter(|d| d.is_dir()) {
+                        picker = picker.set_directory(dir);
+                    }
+                    picker.save_file().map(path).into_iter().collect()
                 }
                 FileDialog::SaveAs { filter, exts, name, .. } => {
                     rfd::FileDialog::new().add_filter(&filter, &exts).set_file_name(name).save_file().map(path).into_iter().collect()
@@ -920,7 +932,7 @@ fn prepare_dialog(dialog: filmcraft_ui_egui::native_dialogs::FileDialog) -> film
 /// The project dialogs' filter patterns (`EDIT.FCPROJ` included).
 #[cfg(target_os = "linux")]
 fn project_patterns() -> Vec<String> {
-    file_filters::extensions(&["fcproj"])
+    file_filters::extensions(&filmcraft_engine::PROJECT_EXTENSIONS)
 }
 
 #[cfg(test)]
@@ -954,7 +966,7 @@ mod tests {
         let child = os(&["--test-graphics-start", "default", "--launch-profile", "nightly-v1", "--profile-root", root, "--"]);
         let launch = crate::launch_profile::parse_startup(crate::build_flavor::BuildFlavor::NightlyV1, child[2..].to_vec()).unwrap();
         assert_eq!(super::runnable_argv(true, child.clone(), &launch), child);
-        assert!(crate::args::parse(None, argv).is_err(), "the raw Launcher line is not a FilmCraft command line");
+        assert!(crate::args::parse(None, argv).is_err(), "the raw Launcher line is not a Botanical command line");
     }
 
     #[test]

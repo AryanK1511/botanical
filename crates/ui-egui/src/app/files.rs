@@ -52,8 +52,14 @@ impl FilmcraftApp {
                 r
             }),
             "file.saveAs" | "file.save" | "file.saveCopy" => {
-                let suggested =
-                    if id == "file.saveCopy" { format!("{} copy.fcproj", self.session.project.name) } else { format!("{}.fcproj", self.session.project.name) };
+                let suffix = if id == "file.saveCopy" { " copy" } else { "" };
+                let name = format!("{}{suffix}.{}", self.session.project.name, filmcraft_engine::PROJECT_EXTENSION);
+                let suggested = self
+                    .session
+                    .path
+                    .as_deref()
+                    .and_then(|path| std::path::Path::new(path).parent())
+                    .map_or_else(|| name.clone(), |parent| parent.join(&name).to_string_lossy().into_owned());
                 let cmd = if id == "file.saveCopy" { "file.saveCopy" } else { "file.saveAs" };
                 self.pick(FileDialog::SaveProject { name: suggested }, move |app, paths| {
                     let Some(path) = paths.into_iter().next() else { return Ok(Value::Null) };
@@ -70,7 +76,11 @@ impl FilmcraftApp {
                 if let Some(asked) = crate::panels::clip_dialogs::ask_before_open(app, &path) {
                     return asked;
                 }
-                app.session.execute("file.open", json!({"path": path})).map_err(|e| e.to_string())
+                let result = app.session.execute("file.open", json!({"path": path})).map_err(|e| e.to_string());
+                if app.ui.mode == crate::state::Mode::Projects {
+                    app.projects.action_error = result.as_ref().err().cloned();
+                }
+                result
             }),
             "graphics.newFromFile" => {
                 let exts: Vec<&str> = filmcraft_media::STILL_EXTENSIONS.iter().chain(filmcraft_media::VIDEO_EXTENSIONS).copied().collect();

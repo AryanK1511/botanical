@@ -83,7 +83,12 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         } else if resp.hovered() {
             ui.painter().rect_filled(r, 4.0, t.hover);
         }
-        icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(17.0, 17.0)), current.icon(), if active { egui::Color32::WHITE } else { t.icon });
+        icons::paint(
+            ui.painter(),
+            Rect::from_center_size(r.center(), vec2(17.0, 17.0)),
+            current.icon(),
+            if active { crate::theme::accent_ink(t.accent) } else { t.icon },
+        );
         if resp.has_focus() {
             ui.painter().rect_stroke(r.shrink(2.0), 4.0, egui::Stroke::new(1.5, t.focus), egui::StrokeKind::Inside);
         }
@@ -141,7 +146,7 @@ mod tests {
         let mut app = FilmcraftApp::new(filmcraft_engine::Session::default());
         let modified = if cfg!(target_os = "macos") { "⇧⌘K" } else { "Ctrl+Shift+K" };
         for (tool, command, default, keys, display) in
-            [(Tool::Razor, "tool.razor", "C", "S", "S"), (Tool::TrackSelectBackward, "tool.trackSelectBackward", "Shift+A", "Cmd+Shift+K", modified)]
+            [(Tool::Razor, "tool.razor", "B", "S", "S"), (Tool::TrackSelectBackward, "tool.trackSelectBackward", "[", "Cmd+Shift+K", modified)]
         {
             let label = app.ui.language.tr(tool.label()).to_owned();
             assert_eq!(tooltip(&app, tool), format!("{label} ({})", crate::menus::shortcut_text(default)));

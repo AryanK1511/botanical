@@ -44,6 +44,7 @@ impl FilmcraftApp {
             crash::injected_fault("injected UI fault");
         }
         let ctx = ui.ctx().clone();
+        panels::projects::announce_pending(self, &ctx);
         // Text to Speech panel selection and its repaint cadence are presentation state; they do
         // not poll a background queue.
         panels::tts::follow_selection(self);
@@ -67,6 +68,7 @@ impl FilmcraftApp {
         let status_h = if self.ui.show_status_bar { 20.0 } else { 0.0 };
         let body = egui::Rect::from_min_max(egui::pos2(full.min.x + 1.0, header.max.y + 1.0), egui::pos2(full.max.x - 1.0, full.max.y - status_h - 2.0));
         match self.ui.mode {
+            state::Mode::Projects => panels::projects::show(self, ui, body),
             state::Mode::Edit => self.dock_area(ui, body),
             state::Mode::Import => panels::import_mode::show(self, ui, body),
             state::Mode::Export => panels::export_mode::show(self, ui, body),
@@ -110,7 +112,15 @@ impl FilmcraftApp {
                 }
             }
         }
-        let hint = if !self.ui.status.is_empty() { self.ui.status.clone() } else { self.hint_text() };
+        let hint = if let Some(error) = &self.projects.save_error {
+            error.clone()
+        } else if !self.ui.status.is_empty() {
+            self.ui.status.clone()
+        } else if self.ui.mode == state::Mode::Projects {
+            String::new()
+        } else {
+            self.hint_text()
+        };
         // the bar goes under the text and the job's controls, so they get their own clicks
         let resp = ui.interact(sb, egui::Id::unique("status-bar"), egui::Sense::click());
         if resp.clicked() {
@@ -234,8 +244,8 @@ impl FilmcraftApp {
     pub(super) fn error_window(&mut self, ctx: &egui::Context) {
         let Some(msg) = self.ui_error.clone() else { return };
         let mut close = false;
-        egui::Window::new(tl!("FilmCraft hit an error"))
-            .id(egui::Id::unique("FilmCraft hit an error"))
+        egui::Window::new(tl!("Botanical hit an error"))
+            .id(egui::Id::unique("Botanical hit an error"))
             .collapsible(false)
             .resizable(false)
             .pivot(egui::Align2::CENTER_CENTER)
@@ -283,7 +293,7 @@ mod job_status_tests {
         progress.total.store(1_000_000, Ordering::Relaxed);
         progress.done.store(460_000, Ordering::Relaxed);
         app.session.jobs.push(job);
-        let (ctx, t) = (egui::Context::default(), Tokens::for_kind(crate::theme::ThemeKind::Dark));
+        let (ctx, t) = (egui::Context::default(), Tokens::default());
         let sb = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 24.0));
         let draw = |app: &mut FilmcraftApp, now: f64| {
             app.set_now_for_test(now);

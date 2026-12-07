@@ -8,8 +8,7 @@ the AI models named in `Co-Authored-By` trailers.
 - Two files, both **compiled into the binary** by the UI crate's `build.rs` (nothing is read from
   disk or the network at run time; the web build has them too):
   - [`contributors/contributors.json`](../contributors/contributors.json): commit stats per GitHub
-    username. Never hand-edit. Release builds regenerate it for the release commit
-    (`.github/workflows/release.yml`, `credits` job); the copy in the repository is not updated.
+    username. Never hand-edit. Local packages compile the snapshot checked into the repository.
   - [`contributors/people.toml`](../contributors/people.toml): the names people chose for
     themselves. **Each contributor adds only their own entry**, in their own PR.
 - Each contributor gets one line: GitHub username (always), display name (opt-in, or their synced
@@ -37,3 +36,5 @@ sync_github_name = true   # use the name on your public GitHub profile as displa
 
 Names show for entries committed by their own user (or by a maintainer with a `consent_source`).
 Delete your entry to remove your names. Git author names and emails are never recorded.
+
+Botanical forked from FilmCraft at commit `1c2616fa`.
