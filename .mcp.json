@@ -2,11 +2,11 @@
   "mcpServers": {
     "botanical": {
       "command": "target/release/botanical-cli",
-      "args": ["mcp", "--bridge", "127.0.0.1:9886"]
+      "args": ["mcp", "--bridge", "127.0.0.1:9886", "--automation-read-root", ".", "--automation-write-root", "."]
     },
     "botanical-headless": {
       "command": "target/release/botanical-cli",
-      "args": ["mcp", "--demo"]
+      "args": ["mcp", "--demo", "--automation-read-root", ".", "--automation-write-root", "."]
     }
   }
 }

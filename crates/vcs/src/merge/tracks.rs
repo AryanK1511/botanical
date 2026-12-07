@@ -7,8 +7,8 @@ use serde::Serialize;
 use crate::diff::SequenceDiff;
 
 use super::{
-    ClipTimingSnapshot, ConflictKind, ConflictPayload, Context, HeldClip, MergeWarning, Side, Triple, Uid, choose, effects, equivalent, fields, ordered, split,
-    uid,
+    ClipTimingSnapshot, ConflictKind, ConflictPayload, Context, HeldClip, MergeConflict, MergeWarning, Side, Triple, Uid, choose, effects, equivalent, fields,
+    ordered, split, uid,
     warp::{Timeline, TimelineWarp},
 };
 
@@ -27,32 +27,40 @@ impl On<TrackItem> {
 pub(super) fn merge(ctx: &mut Context, id: Uid, [b, o, t]: Triple<&Sequence>, diffs: [Option<&SequenceDiff>; 2]) -> Sequence {
     ctx.sequence = Some(id);
     let mut out = o.clone();
-    fields!(ctx, id, out, [b,o,t]; mark_in, mark_out, work_area, start_timecode, master_volume_db, multicam, merged, split);
+    ctx.at(None, &["kind", "Sequence"], |ctx| {
+        fields!(ctx, id, out, [b,o,t]; mark_in, mark_out, work_area, start_timecode, master_volume_db, multicam, merged, split);
+    });
     let [bs, os, ts] = [&b.settings, &o.settings, &t.settings];
-    fields!(ctx, id, out.settings, [bs,os,ts]; width, height, frame_rate, par, sample_rate, drop_frame, display, preset, audio_master, preview_codec, max_bit_depth, max_render_quality, working_space, color);
+    ctx.at(None, &["kind", "Sequence", "settings"], |ctx| { fields!(ctx, id, out.settings, [bs,os,ts]; width, height, frame_rate, par, sample_rate, drop_frame, display, preset, audio_master, preview_codec, max_bit_depth, max_render_quality, working_space, color); });
     if out.settings.validate().is_err() {
         out.settings = ctx.pick(id, "sequence settings", [bs, os, ts], |[b, o, t]| ConflictKind::CompetingField {
             entity_uid: id,
+            owner_uid: None,
+            target: Vec::new(),
             field: "sequence settings".into(),
             base: Some(super::value(b)),
             ours: super::value(o),
             theirs: super::value(t),
         });
     }
-    out.master_effects = effects::effects(ctx, id, [&b.master_effects, &o.master_effects, &t.master_effects]);
-    out.master_mixer = effects::mixer(ctx, id, [&b.master_mixer, &o.master_mixer, &t.master_mixer]);
-    out.video_tracks = track_list(ctx, [&b.video_tracks, &o.video_tracks, &t.video_tracks]);
-    out.audio_tracks = track_list(ctx, [&b.audio_tracks, &o.audio_tracks, &t.audio_tracks]);
-    out.submix_tracks = track_list(ctx, [&b.submix_tracks, &o.submix_tracks, &t.submix_tracks]);
+    out.master_effects = effects::effects(ctx, id, &["kind", "Sequence", "master_effects"], [&b.master_effects, &o.master_effects, &t.master_effects]);
+    out.master_mixer = effects::mixer(ctx, id, &["kind", "Sequence", "master_mixer"], [&b.master_mixer, &o.master_mixer, &t.master_mixer]);
+    out.video_tracks = track_list(ctx, "video_tracks", [&b.video_tracks, &o.video_tracks, &t.video_tracks]);
+    out.audio_tracks = track_list(ctx, "audio_tracks", [&b.audio_tracks, &o.audio_tracks, &t.audio_tracks]);
+    out.submix_tracks = track_list(ctx, "submix_tracks", [&b.submix_tracks, &o.submix_tracks, &t.submix_tracks]);
     out.caption_tracks = ordered(
         [&b.caption_tracks, &o.caption_tracks, &t.caption_tracks],
         |track| uid(track.uid),
         |id, sides| {
             ctx.track = Some(id);
-            let mut track = ctx.entity(id, "caption track", sides, |ctx, [b, o, t]| {
-                let mut out = o.clone();
-                fields!(ctx, id, out, [b,o,t]; name, format, language, style, enabled, locked, sync_lock, vtt_blocks);
-                out
+            let mut track = ctx.at(ctx.sequence, &["kind", "Sequence", "caption_tracks"], |ctx| {
+                ctx.entity(id, "caption track", sides, |ctx, [b, o, t]| {
+                    let mut out = o.clone();
+                    ctx.at(None, &[], |ctx| {
+                        fields!(ctx, id, out, [b,o,t]; name, format, language, style, enabled, locked, sync_lock, vtt_blocks);
+                    });
+                    out
+                })
             })?;
             track.captions.clear();
             Some(track)
@@ -157,18 +165,22 @@ pub(super) fn merge(ctx: &mut Context, id: Uid, [b, o, t]: Triple<&Sequence>, di
     out
 }
 
-fn track_list(ctx: &mut Context, sides: Triple<&[Track]>) -> Vec<Track> {
+fn track_list(ctx: &mut Context, collection: &str, sides: Triple<&[Track]>) -> Vec<Track> {
     ordered(
         sides,
         |track| uid(track.uid),
         |id, sides| {
             ctx.track = Some(id);
-            let mut track = ctx.entity(id, "track", sides, |ctx, [b, o, t]| {
-                let mut out = o.clone();
-                fields!(ctx, id, out, [b,o,t]; kind, name, locked, sync_lock, enabled, muted, solo, channels, volume_db, pan, label);
-                out.effects = effects::effects(ctx, id, [&b.effects, &o.effects, &t.effects]);
-                out.mixer = effects::mixer(ctx, id, [&b.mixer, &o.mixer, &t.mixer]);
-                out
+            let mut track = ctx.at(ctx.sequence, &["kind", "Sequence", collection], |ctx| {
+                ctx.entity(id, "track", sides, |ctx, [b, o, t]| {
+                    let mut out = o.clone();
+                    ctx.at(None, &[], |ctx| {
+                        fields!(ctx, id, out, [b,o,t]; kind, name, locked, sync_lock, enabled, muted, solo, channels, volume_db, pan, label);
+                    });
+                    out.effects = effects::effects(ctx, id, &["effects"], [&b.effects, &o.effects, &t.effects]);
+                    out.mixer = effects::mixer(ctx, id, &["mixer"], [&b.mixer, &o.mixer, &t.mixer]);
+                    out
+                })
             })?;
             track.items.clear();
             track.transitions.clear();
@@ -214,7 +226,12 @@ impl Clips<'_> {
                         timing.start = self.timeline.local(side, id, timing.start);
                     }
                 }
+                let before_timing = ctx.conflicts.len();
                 let selected = clip_timing(ctx, id, track, timing, [&b.value, &o.value, &t.value]);
+                if let Some(MergeConflict { kind: ConflictKind::CompetingTrim { ours, theirs, .. }, .. }) = ctx.conflicts.get_mut(before_timing) {
+                    ours.start = self.timeline.existing(id, starts, timing[1].start, enabled);
+                    theirs.start = self.timeline.existing(id, starts, timing[2].start, enabled);
+                }
                 let start = self.timeline.existing(id, starts, selected.start, enabled);
                 apply_timing(&mut out, ClipTimingSnapshot { start, ..selected });
                 if ctx.conflicts.len() == before && !equivalent(&out, &o.value) {
@@ -235,6 +252,8 @@ impl Clips<'_> {
                         ConflictKind::EditVsDelete {
                             entity_uid: id,
                             entity_kind: "clip".into(),
+                            target: Vec::new(),
+                            owner_uid: Some(edited.track),
                             edited_side: if side == 1 { Side::Ours } else { Side::Theirs },
                             base: Some(ConflictPayload::Clip(Box::new(b.value.clone()))),
                             surviving_payload: ConflictPayload::Clip(Box::new(edited.value.clone())),
@@ -269,10 +288,16 @@ impl Clips<'_> {
             let mut result = caption_properties(ctx, track, [&b.value, &o.value, &t.value]);
             let starts = [b.value.start, o.value.start, t.value.start];
             let locals = if enabled { [starts[0], self.timeline.local(1, id, starts[1]), self.timeline.local(2, id, starts[2])] } else { starts };
-            let local = ctx.pick(id, "caption start", locals.each_ref(), |_| caption_conflict(track, [&b.value, &o.value, &t.value]));
+            let local = ctx.pick(id, "caption start", locals.each_ref(), |_| {
+                let mut ours = o.value.clone();
+                let mut theirs = t.value.clone();
+                ours.start = self.timeline.existing(id, starts, locals[1], enabled);
+                theirs.start = self.timeline.existing(id, starts, locals[2], enabled);
+                caption_conflict("start", track, [&b.value, &ours, &theirs])
+            });
             result.start = self.timeline.existing(id, starts, local, enabled);
             result.duration = ctx.pick(id, "caption duration", [&b.value.duration, &o.value.duration, &t.value.duration], |_| {
-                caption_conflict(track, [&b.value, &o.value, &t.value])
+                caption_conflict("duration", track, [&b.value, &o.value, &t.value])
             });
             ctx.stats.slid_captions += usize::from(result.start != starts[1] && result.start != starts[2]);
             On { track, value: result }
@@ -284,7 +309,8 @@ impl Clips<'_> {
                 }
                 c
             });
-            let mut result = ctx.entity(id, "caption", normalized.each_ref().map(Option::as_ref), |_, [_, o, _]| o.clone())?;
+            let mut result =
+                ctx.at(ctx.track, &["captions"], |ctx| ctx.entity(id, "caption", normalized.each_ref().map(Option::as_ref), |_, [_, o, _]| o.clone()))?;
             if sides[0].is_none() {
                 let previous = result.value.start;
                 self.warp_caption(ctx, &mut result, if sides[1].is_some() { 1 } else { 2 });
@@ -318,24 +344,26 @@ impl Clips<'_> {
             }
             tr
         });
-        let mut result = ctx.entity(id, "transition", normalized.each_ref().map(Option::as_ref), |ctx, [b, o, t]| {
-            let mut out = o.clone();
-            macro_rules! transition_fields {
+        let mut result = ctx.at(ctx.track, &["transitions"], |ctx| {
+            ctx.entity(id, "transition", normalized.each_ref().map(Option::as_ref), |ctx, [b, o, t]| {
+                let mut out = o.clone();
+                macro_rules! transition_fields {
                 ($($field:ident),+) => {$(
                     out.value.$field = ctx.pick(id, stringify!($field), [&b.value.$field, &o.value.$field, &t.value.$field], |_| {
                         let original = |side: usize| sides[side].map(|v: &On<Transition>| Box::new(v.value.clone()));
                         ConflictKind::CompetingTransition {
-                            transition_uid: id, track_uid: o.track, base: original(0),
+                            transition_uid: id, field: stringify!($field).into(), track_uid: o.track, base: original(0),
                             ours: original(1).unwrap_or_else(||Box::new(o.value.clone())),
                             theirs: original(2).unwrap_or_else(||Box::new(t.value.clone())),
                         }
                     });
                 )+};
             }
-            fields!(ctx, id, out, [b,o,t]; track);
-            transition_fields!(start, duration, from, to, align, reverse);
-            out.value.effect = effects::effect(ctx, id, [&b.value.effect, &o.value.effect, &t.value.effect]);
-            out
+                out.track = ctx.at(None, &[], |ctx| ctx.field(id, "transition track", [&b.track, &o.track, &t.track]));
+                transition_fields!(start, duration, from, to, align, reverse);
+                out.value.effect = effects::effect(ctx, id, &["effect"], [&b.value.effect, &o.value.effect, &t.value.effect]);
+                out
+            })
         })?;
         if let [Some(b), Some(o), Some(t)] = sides {
             let starts = [b.value.start, o.value.start, t.value.start];
@@ -373,7 +401,9 @@ fn markers(ctx: &mut Context, sides: Triple<&[Marker]>, timeline: &Timeline) -> 
                 m.start = timeline.local(side, id, m.start);
                 m
             });
-            let mut out = ctx.entity(id, "sequence marker", normalized.each_ref().map(Option::as_ref), effects::marker)?;
+            let mut out = ctx.at(ctx.sequence, &["kind", "Sequence", "markers"], |ctx| {
+                ctx.entity(id, "sequence marker", normalized.each_ref().map(Option::as_ref), effects::marker)
+            })?;
             if let [Some(b), Some(o), Some(t)] = sides {
                 let starts = [b.start, o.start, t.start];
                 out.start = timeline.existing(id, starts, out.start, true);
@@ -392,15 +422,22 @@ fn markers(ctx: &mut Context, sides: Triple<&[Marker]>, timeline: &Timeline) -> 
     markers
 }
 
-fn caption_conflict(track: Uid, [b, o, t]: Triple<&Caption>) -> ConflictKind {
-    ConflictKind::CompetingCaption { caption_uid: uid(o.uid), caption_track_uid: track, base: Some(b.clone()), ours: o.clone(), theirs: t.clone() }
+fn caption_conflict(field: &str, track: Uid, [b, o, t]: Triple<&Caption>) -> ConflictKind {
+    ConflictKind::CompetingCaption {
+        caption_uid: uid(o.uid),
+        field: field.into(),
+        caption_track_uid: track,
+        base: Some(b.clone()),
+        ours: o.clone(),
+        theirs: t.clone(),
+    }
 }
 
 pub(super) fn caption_properties(ctx: &mut Context, track: Uid, [b, o, t]: Triple<&Caption>) -> Caption {
     let mut out = o.clone();
     macro_rules! caption_fields {
         ($($field:ident),+) => {$(
-            out.$field = ctx.pick(uid(o.uid), stringify!($field), [&b.$field,&o.$field,&t.$field], |_| caption_conflict(track,[b,o,t]));
+            out.$field = ctx.pick(uid(o.uid), stringify!($field), [&b.$field,&o.$field,&t.$field], |_| caption_conflict(stringify!($field),track,[b,o,t]));
         )+};
     }
     caption_fields!(text, speaker, cue_id, settings);
@@ -411,8 +448,8 @@ pub(super) fn clip_properties(ctx: &mut Context, [b, o, t]: Triple<&TrackItem>, 
     let mut out = o.clone();
     fields!(ctx, id, out, [b,o,t]; item, name, label, custom_label_color, enabled, link, group, gain_db, scale_to_frame, essential,
         multicam, time_interpolation, maintain_pitch, hold_filters, field_options, source_channels, audio_stream, graphic);
-    out.effects = effects::effects(ctx, id, [&b.effects, &o.effects, &t.effects]);
-    out.markers = effects::markers(ctx, [&b.markers, &o.markers, &t.markers]);
+    out.effects = effects::effects(ctx, id, &["effects"], [&b.effects, &o.effects, &t.effects]);
+    out.markers = effects::markers(ctx, id, &["markers"], [&b.markers, &o.markers, &t.markers]);
     out
 }
 
@@ -628,6 +665,8 @@ fn sync_links(ctx: &mut Context, seq: &Sequence, originals: &Triple<Vec<On<Track
                     video_uid: v,
                     audio_uid: a,
                     expected_offset: expected,
+                    ours_starts: locations[1].map(|(v, a)| (v.value.start, a.value.start)),
+                    theirs_starts: locations[2].map(|(v, a)| (v.value.start, a.value.start)),
                     actual_offset: actual,
                     reason: "A locked track, competing edit, or overlap prevents synchronized placement".into(),
                 },

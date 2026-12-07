@@ -86,6 +86,89 @@ impl Repository {
         Ok(repo)
     }
 
+    /// Find the closest repository and infer the worktree when starting inside one.
+    pub fn discover(start: &Path) -> Result<(PathBuf, Option<String>)> {
+        let start = fs::canonicalize(start)?;
+        for ancestor in start.ancestors() {
+            if ancestor.join("repo.json").is_file() {
+                let repo = Self::open(ancestor)?;
+                let worktree = start.strip_prefix(ancestor).ok().and_then(|path| {
+                    let mut parts = path.iter();
+                    if parts.next()? != "worktrees" {
+                        return None;
+                    }
+                    let id = parts.next()?.to_str()?;
+                    crate::validate_worktree_id(id).ok()?;
+                    Some(id.to_owned())
+                });
+                return Ok((repo.root, worktree));
+            }
+        }
+        Err(not_found("repository", start.display()))
+    }
+
+    pub fn resolve_ref(&self, spec: &str, worktree: Option<&str>) -> Result<CommitId> {
+        let _repo = self.lock()?;
+        let heads = self.heads()?;
+        let (name, generations) = if let Some((name, depth)) = spec.split_once('~') {
+            let depth = depth.parse::<usize>().map_err(|_| not_found("revision", spec))?;
+            (name, depth)
+        } else if let Some(name) = spec.strip_suffix('^') {
+            (name, 1)
+        } else {
+            (spec, 0)
+        };
+        let mut id = if name == "HEAD" {
+            let worktree = self.lock_worktree(worktree.unwrap_or(DEFAULT_WORKTREE))?;
+            crate::worktree::resolve_head(&heads, &worktree.meta()?.head)?
+        } else if let Some(&target) = heads.get(name) {
+            target
+        } else if let Ok(id) = name.parse::<CommitId>() {
+            self.read_commit(id)?.id
+        } else if (7..64).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+            self.resolve_prefix(name)?
+        } else {
+            return Err(not_found("revision", spec));
+        };
+        for _ in 0..generations {
+            id = self.read_commit(id)?.payload.parents.first().copied().ok_or_else(|| not_found("revision", spec))?;
+        }
+        Ok(id)
+    }
+
+    fn resolve_prefix(&self, prefix: &str) -> Result<CommitId> {
+        let dir = self.root.join("objects").join(&prefix[..2]);
+        let Some(entries) = optional(require_dir(&dir).and_then(|()| Ok(fs::read_dir(&dir)?)))? else {
+            return Err(not_found("revision", prefix));
+        };
+        let mut matched = None;
+        for entry in entries {
+            let entry = entry?;
+            let name = entry.file_name();
+            if let Some(name) = name.to_str().and_then(|name| name.strip_suffix(".commit.json"))
+                && name.starts_with(prefix)
+                && let Ok(id) = name.parse::<CommitId>()
+                && matched.replace(id).is_some()
+            {
+                return Err(VcsError::InvalidPath { detail: format!("commit prefix {prefix:?} is ambiguous") });
+            }
+        }
+        let id = matched.ok_or_else(|| not_found("revision", prefix))?;
+        Ok(self.read_commit(id)?.id)
+    }
+
+    pub fn worktree_document(&self, id: &str) -> Result<PathBuf> {
+        crate::validate_worktree_id(id)?;
+        Ok(self.worktrees_dir().join(id).join("project.botproj"))
+    }
+
+    pub fn working_for_diff(&self, id: &str) -> Result<Project> {
+        let worktree = self.lock_worktree(id)?;
+        let mut project = worktree.working(&worktree.meta()?)?;
+        rebase_media_paths(&mut project, &worktree.document(), &self.document())?;
+        Ok(project)
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -243,6 +326,23 @@ impl Repository {
             (self.read_commit_project(&self.read_commit(old)?)?, self.read_commit_project(&self.read_commit(new)?)?)
         };
         Ok(crate::diff_projects(&old, &new, opts))
+    }
+
+    /// Render a comparison with providers that resolve media relative to the repository.
+    pub fn render_diff_previews_commits(
+        &self,
+        old: CommitId,
+        new: CommitId,
+        before_sources: &dyn filmcraft_render::SourceProvider,
+        after_sources: &dyn filmcraft_render::SourceProvider,
+        options: &crate::PreviewOptions,
+    ) -> Result<Vec<crate::DiffPreview>> {
+        let (old, new) = {
+            let _repo = self.lock()?;
+            (self.read_commit_project(&self.read_commit(old)?)?, self.read_commit_project(&self.read_commit(new)?)?)
+        };
+        let diff = crate::diff_projects(&old, &new, &crate::DiffOptions::default());
+        crate::render_diff_previews(&old, &new, &diff, before_sources, after_sources, options)
     }
 
     /// Compare a worktree with its current HEAD.

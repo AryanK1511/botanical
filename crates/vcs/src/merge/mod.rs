@@ -12,11 +12,13 @@ mod effects;
 mod model;
 mod project_items;
 mod remap;
+mod resolve;
 mod split;
 mod tracks;
 mod warp;
 
 pub use model::*;
+pub use resolve::*;
 
 type Uid = EntityUid;
 type Triple<T> = [T; 3];
@@ -82,10 +84,22 @@ struct Context {
     conflicts: Vec<MergeConflict>,
     warnings: Vec<MergeWarning>,
     stats: MergeStats,
+    owner: Option<Uid>,
+    target: Vec<String>,
+    short_ids: BTreeSet<String>,
     conflict_ids: BTreeMap<String, usize>,
 }
 
 impl Context {
+    fn at<T>(&mut self, owner: Option<Uid>, target: &[&str], run: impl FnOnce(&mut Self) -> T) -> T {
+        let old_target = std::mem::replace(&mut self.target, target.iter().map(|part| (*part).to_owned()).collect());
+        let old_owner = std::mem::replace(&mut self.owner, owner);
+        let result = run(self);
+        self.target = old_target;
+        self.owner = old_owner;
+        result
+    }
+
     fn alloc(&mut self) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
@@ -96,14 +110,25 @@ impl Context {
         let scope = (self.sequence, self.track, uid);
         let key = format!("{scope:?}/{field}");
         let count = self.conflict_ids.entry(key.clone()).or_default();
-        let id = format!("{key}/{count}");
+        let digest = crate::ObjectId::sha256(&serde_json::to_vec(&(scope, field, *count)).unwrap_or_default()).to_string();
         *count += 1;
+        let short = format!("c-{}", &digest[..8]);
+        let mut id = short.clone();
+        let mut suffix = 1;
+        while !self.short_ids.insert(id.clone()) {
+            id = format!("{short}-{suffix}");
+            suffix += 1;
+        }
         self.conflicts.push(MergeConflict { id, sequence_uid: self.sequence, track_uid: self.track, time_range: self.range, summary: summary.into(), kind });
     }
 
     fn field<T: Clone + PartialEq + Serialize>(&mut self, uid: Uid, field: &str, sides: Triple<&T>) -> T {
+        let target = self.target.clone();
+        let owner_uid = self.owner;
         self.pick(uid, field, sides, |[base, ours, theirs]| ConflictKind::CompetingField {
             entity_uid: uid,
+            owner_uid,
+            target,
             field: field.into(),
             base: Some(value(base)),
             ours: value(ours),
@@ -141,7 +166,15 @@ impl Context {
                     uid,
                     name,
                     "Both branches introduced the same identity with different values",
-                    ConflictKind::CompetingField { entity_uid: uid, field: name.into(), base: None, ours: value(o), theirs: value(t) },
+                    ConflictKind::CompetingField {
+                        entity_uid: uid,
+                        owner_uid: self.owner,
+                        target: self.target.clone(),
+                        field: name.into(),
+                        base: None,
+                        ours: value(o),
+                        theirs: value(t),
+                    },
                 );
                 Some(o.clone())
             }
@@ -154,6 +187,8 @@ impl Context {
                     ConflictKind::EditVsDelete {
                         entity_uid: uid,
                         entity_kind: name.into(),
+                        target: self.target.clone(),
+                        owner_uid: self.owner,
                         edited_side: if o.is_some() { Side::Ours } else { Side::Theirs },
                         base: Some(ConflictPayload::Value(value(b))),
                         surviving_payload: ConflictPayload::Value(value(edited)),

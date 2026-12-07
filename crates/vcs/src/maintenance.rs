@@ -122,6 +122,7 @@ impl Repository {
         let locks = ids.iter().map(|id| self.lock_worktree(id)).collect::<Result<Vec<_>>>()?;
         let mut roots: BTreeSet<_> = heads.values().copied().collect();
         let mut artifacts = BTreeMap::new();
+        let mut snapshots = BTreeMap::new();
         let mut branches = BTreeSet::new();
         for worktree in &locks {
             let meta = worktree.meta()?;
@@ -132,13 +133,24 @@ impl Repository {
             }
             roots.insert(resolve_head(&heads, &meta.head)?);
             roots.insert(meta.base_commit);
+            if let Some(state) = worktree.merge_state()? {
+                roots.extend([state.base, state.ours, state.theirs]);
+                let payload = serde_json::to_value(&state.conflicts).map_err(|error| corrupt(error.to_string()))?;
+                for key in conflict_artifacts(&payload, &self.document(), &self.root) {
+                    self.mark_artifact(&mut artifacts, key)?;
+                }
+                let links = self.snapshot_links(state.initial_snapshot)?;
+                for key in &links.all {
+                    self.mark_artifact(&mut artifacts, key.clone())?;
+                }
+                snapshots.insert(state.initial_snapshot, links);
+            }
             let project = worktree.working(&meta)?;
             for key in self.project_artifacts(&project, &worktree.document()) {
                 self.mark_artifact(&mut artifacts, key)?;
             }
         }
         let commits = self.ancestors(roots)?;
-        let mut snapshots = BTreeMap::new();
         for commit in commits.values() {
             self.verify_commit(commit, &mut snapshots, &mut artifacts)?;
         }
@@ -250,4 +262,25 @@ fn remove_blob(path: &Path) -> Result<u64> {
     fs::remove_file(path)?;
     crate::store::sync_parent(path)?;
     Ok(bytes)
+}
+
+fn conflict_artifacts(payload: &serde_json::Value, document: &Path, root: &Path) -> BTreeSet<ArtifactKey> {
+    use serde_json::Value;
+    let mut pending = vec![payload];
+    let mut artifacts = BTreeSet::new();
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Array(entries) => pending.extend(entries),
+            Value::Object(entries) => {
+                if let Some(path) = entries.get("File").and_then(|file| file["path"].as_str())
+                    && let Some(key) = parse_artifact_ref(path, document, root)
+                {
+                    artifacts.insert(key);
+                }
+                pending.extend(entries.values());
+            }
+            _ => {}
+        }
+    }
+    artifacts
 }

@@ -27,7 +27,8 @@ mod worktree;
 
 pub use diff::{DiffOptions, ProjectDiff, diff_projects};
 pub use merge::{
-    ConflictKind, MergeConflict, MergeOptions, MergeOutcome, MergeSource, MergeStats, MergeWarning, ProjectMergeOptions, ProjectMergeResult, merge_projects,
+    ConflictKind, ConflictStatus, MergeConflict, MergeOptions, MergeOutcome, MergeSource, MergeStats, MergeWarning, ProjectMergeOptions, ProjectMergeResult,
+    ResolutionArtifacts, ResolutionReport, ResolutionStrategy, ResolveOptions, TrackedConflict, merge_projects, resolve_project_conflict,
 };
 
 pub use preview::{DiffPreview, PreviewOptions, extract_visual_sample_points, render_diff_previews};
@@ -35,8 +36,8 @@ pub use preview::{DiffPreview, PreviewOptions, extract_visual_sample_points, ren
 pub use error::{Result, VcsError};
 pub use id::{ArtifactId, CommitId, ObjectId, RevisionId, SnapshotId};
 pub use model::{
-    ArtifactKind, ArtifactPolicy, ArtifactRecord, Author, AuthorKind, BranchInfo, Commit, CommitOptions, CommitPayload, ExportOptions, GcReport, InitOptions,
-    RepoMeta, SaveOptions, VerifyReport, WorktreeHead, WorktreeMeta, WorktreeStatus,
+    ArtifactKind, ArtifactPolicy, ArtifactRecord, Author, AuthorKind, BranchInfo, Commit, CommitOptions, CommitPayload, ExportOptions, FinishMergeOptions,
+    GcReport, InitOptions, MergeState, MergeStatusSummary, RepoMeta, SaveOptions, VerifyReport, WorktreeHead, WorktreeMeta, WorktreeStatus,
 };
 pub use snapshot::{decode_snapshot, encode_snapshot};
 pub use validate::{DEFAULT_BRANCH, DEFAULT_WORKTREE, sanitize_extension, validate_branch_name, validate_worktree_id};

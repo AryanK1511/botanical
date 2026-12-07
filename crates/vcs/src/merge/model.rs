@@ -88,6 +88,7 @@ pub enum ConflictPayload {
 pub struct SplitTimingConflict {
     pub side: Side,
     pub pieces: Vec<HeldClip>,
+    pub unsplit: Box<HeldClip>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -104,7 +105,11 @@ pub enum ConflictKind {
     EditVsDelete {
         entity_uid: EntityUid,
         entity_kind: String,
+        #[serde(default)]
+        target: Vec<String>,
         edited_side: Side,
+        #[serde(default)]
+        owner_uid: Option<EntityUid>,
         base: Option<ConflictPayload>,
         surviving_payload: ConflictPayload,
     },
@@ -123,6 +128,8 @@ pub enum ConflictKind {
     },
     CompetingEffect {
         target_uid: EntityUid,
+        #[serde(default)]
+        target: Vec<String>,
         effect_uid: EntityUid,
         effect_id: String,
         param_id: Option<String>,
@@ -146,9 +153,12 @@ pub enum ConflictKind {
         expected_offset: Tick,
         actual_offset: Tick,
         reason: String,
+        ours_starts: Option<(Tick, Tick)>,
+        theirs_starts: Option<(Tick, Tick)>,
     },
     CompetingCaption {
         caption_uid: EntityUid,
+        field: String,
         caption_track_uid: EntityUid,
         base: Option<Caption>,
         ours: Caption,
@@ -156,6 +166,10 @@ pub enum ConflictKind {
     },
     CompetingField {
         entity_uid: EntityUid,
+        #[serde(default)]
+        owner_uid: Option<EntityUid>,
+        #[serde(default)]
+        target: Vec<String>,
         field: String,
         base: Option<Value>,
         ours: Value,
@@ -163,6 +177,7 @@ pub enum ConflictKind {
     },
     CompetingTransition {
         transition_uid: EntityUid,
+        field: String,
         track_uid: EntityUid,
         base: Option<Box<Transition>>,
         ours: Box<Transition>,
@@ -207,6 +222,7 @@ pub struct MergeOptions {
     pub project: ProjectMergeOptions,
     pub allow_fast_forward: bool,
     pub auto_commit: bool,
+    pub dry_run: bool,
     pub expected_head: Option<CommitId>,
     pub expected_revision: Option<RevisionId>,
     pub message: String,
@@ -219,6 +235,7 @@ impl Default for MergeOptions {
             project: ProjectMergeOptions::default(),
             allow_fast_forward: true,
             auto_commit: true,
+            dry_run: false,
             expected_head: None,
             expected_revision: None,
             message: "Merge checkpoints".into(),
@@ -241,6 +258,7 @@ pub enum MergeOutcome {
         ours: CommitId,
         theirs: CommitId,
         commit: Option<CommitId>,
+        working_revision: Option<RevisionId>,
         stats: MergeStats,
         warnings: Vec<MergeWarning>,
     },
@@ -248,6 +266,7 @@ pub enum MergeOutcome {
         base: CommitId,
         ours: CommitId,
         theirs: CommitId,
+        working_revision: Option<RevisionId>,
         project: Box<Project>,
         conflicts: Vec<MergeConflict>,
         stats: MergeStats,

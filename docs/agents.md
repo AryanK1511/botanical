@@ -7,16 +7,19 @@ Botanical from an agent. Part 2 covers developing Botanical as an agent.
 
 ## 1. MCP server
 
-`botanical-cli mcp` serves MCP on stdio. It has two modes:
+`botanical-cli mcp` serves MCP on stdio. Both modes require `--automation-read-root` and `--automation-write-root` pointing at existing
+directories. Choose a read root containing your footage and a write root containing your outputs.
+Put a version-control repository inside both roots because opening it can replay a pending write.
+The examples below use the current folder for both roots.
 
 | Mode | Command | What it drives |
 |---|---|---|
 | Headless | `botanical-cli mcp --demo` or `--project p.fcproj` (neither = empty project) | an in-process engine session, no window |
 | Bridge | `botanical-cli mcp --bridge 127.0.0.1:9886` | the running desktop app started with `botanical --control 9886` |
 
-Headless mode also takes `--data-dir DIR` (user presets). Any other option is rejected (exit 2):
-there are no folder-confinement flags such as `--automation-read-root`, so the server can read
-and write wherever the user can.
+Headless mode also takes `--repo` and `--worktree` for checkpoint editing. To load user presets,
+pass `--data-dir DIR` inside both roots. The server uses built-in presets by default. Unknown
+startup options exit with status 2.
 
 **Claude Code.** The repository's `.mcp.json` registers both servers (`botanical` = bridge,
 `botanical-headless` = demo). Both point at `target/release/botanical-cli`, so build it first:
@@ -31,11 +34,11 @@ claude                                           # approve the project MCP serve
 To register the server by hand, or for another MCP client, use the absolute binary path:
 
 ```sh
-claude mcp add botanical-headless -- /abs/path/botanical/target/release/botanical-cli mcp --demo
+claude mcp add botanical-headless -- /abs/path/botanical/target/release/botanical-cli mcp --demo --automation-read-root "$PWD" --automation-write-root "$PWD"
 ```
 
 ```json
-{ "mcpServers": { "botanical": { "command": "/abs/path/botanical-cli", "args": ["mcp", "--bridge", "127.0.0.1:9886"] } } }
+{ "mcpServers": { "botanical": { "command": "/abs/path/botanical-cli", "args": ["mcp", "--bridge", "127.0.0.1:9886", "--automation-read-root", "/abs/path/editing", "--automation-write-root", "/abs/path/editing"] } } }
 ```
 
 ### Effect parameter replies
@@ -73,9 +76,9 @@ The release packages ship `botanical-cli` alongside the desktop app, so no build
 
 ```sh
 # Windows (PowerShell), default install folder
-claude mcp add botanical -- "$env:LOCALAPPDATA\Programs\ArtCraft\Botanical\botanical-cli.exe" mcp
+claude mcp add botanical -- "$env:LOCALAPPDATA\Programs\ArtCraft\Botanical\botanical-cli.exe" mcp --automation-read-root "$PWD" --automation-write-root "$PWD"
 # Linux, or macOS with the CLI unzipped onto PATH
-claude mcp add botanical -- botanical-cli mcp
+claude mcp add botanical -- botanical-cli mcp --automation-read-root "$PWD" --automation-write-root "$PWD"
 ```
 
 ### Tools
@@ -102,6 +105,58 @@ claude mcp add botanical -- botanical-cli mcp
 
 Typical loop: `project_inspect` / `sequence_inspect` → get ids → `command_run` → `render_frame` or
 `ui_screenshot` → look at the result → `edit.undo` if it's wrong.
+
+### Checkpoints and worktrees
+
+`botanical-cli` discovers a repository by walking up from the current directory. Use
+`--repo <directory>` to select a repository and `--worktree <id>` to select a worktree. The
+default worktree is `main`. Running inside `worktrees/<id>` selects that worktree.
+`--project` can also open a repository directory or its working `project.botproj`.
+
+```sh
+botanical-cli init ./edit-history --from ./rough-cut.botproj
+botanical-cli --repo ./edit-history branch create selects
+botanical-cli --repo ./edit-history worktree add selects --branch selects
+botanical-cli --repo ./edit-history --worktree selects --save exec project.setNotes 'text=Interview selects'
+botanical-cli --repo ./edit-history --worktree selects commit -m "Mark the interview selects"
+botanical-cli --repo ./edit-history diff HEAD selects --previews ./comparison
+botanical-cli --repo ./edit-history merge selects
+```
+
+Commands print JSON by default. Use `--compact` for one line or `--text` for summaries.
+`log`, `diff`, `merge` and other commands accept branch names, commit IDs, unique prefixes
+of at least seven hex characters, and worktree-relative refs such as `HEAD^` and `HEAD~2`.
+A conflicted `merge` exits with status 1 and still prints the conflict report to stdout.
+`merge --dry-run` previews a merge without publishing it. `merge --no-commit` stages the
+combined project for review and `merge --continue` creates the checkpoint.
+
+Use `conflicts --open --text` to see the remaining conflicts and their choices, such as
+**Keep main** and **Take selects**. Use `resolve <id> --incoming` or `resolve --all --current`,
+then `merge --continue`. Where offered, `resolve <id> --both` keeps both versions on parallel
+tracks. `resolve <id> --working` accepts the timeline after your edits. The CLI and MCP also
+accept `ours`, `theirs`, and `manual` as compatibility aliases. `merge --abort` restores the original working project.
+`status`, `branch list`, `worktree list`, `discard`, `export-checkpoint`, `verify` and
+`gc` are also available. `discard` applies to edits outside a merge.
+
+Start headless MCP with `--repo` and optionally `--worktree` to open the working timeline.
+The dedicated tools accept snake_case parameters and default new checkpoints to agent authorship.
+
+| Tool | Purpose |
+|---|---|
+| `vcs_init` | Create a repository from `from` or the current timeline. Set `open` to bind it to the session. |
+| `vcs_status` | Show saved and unsaved edits, HEAD and merge progress. |
+| `vcs_commit` | Save the current worktree edits and create a checkpoint. |
+| `vcs_log` | Read checkpoint history from `rev`, optionally with `limit`. |
+| `vcs_branch` | Use `action` to list, create, delete, rename or switch branches. |
+| `vcs_worktree` | List, add, remove or switch worktrees. Pass `id` with `action: "switch"` to open that existing worktree. |
+| `vcs_diff` | Compare `from` and `to`. With `previews: true` the response includes PNG images. Set `preview_dir` to keep a local copy. |
+| `vcs_merge` | Merge a `source`, or set `action` to `continue` or `abort`. A clash returns `status: "conflicts"`. |
+| `vcs_conflicts` | Check each conflict's status and allowed strategies. |
+| `vcs_resolve` | Resolve a conflict ID or all open conflicts with `strategy` set to `current`, `incoming`, `both`, or `working`. |
+
+Maintenance commands are available through `command_run`. The command catalog lists their
+parameters. The [control protocol](control-protocol.md#checkpoint-commands) uses the same
+engine commands as the CLI and MCP.
 
 ### Conventions
 

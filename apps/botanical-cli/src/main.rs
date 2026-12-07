@@ -33,6 +33,7 @@ macro_rules! out {
 mod args;
 mod probe;
 mod project_lock;
+mod vcs;
 
 use args::{Args, parse_value};
 use filmcraft_automation::BridgeClient;
@@ -98,12 +99,24 @@ SUBCOMMANDS
                                 media info as JSON, with MXF / Ogg / BWF details; with
                                 --image-sequence <media> is the first numbered still of a sequence
   bench-decode <media> [--frames N]
+  init <repo-dir> [--from file]  create a checkpoint repository
+  status | log | diff            inspect worktree changes and checkpoint history
+  commit -m <message>            checkpoint the working project
+  branch | worktree              list or manage branches and working projects
+  merge | conflicts              merge checkpoints and inspect playable conflicts
+  resolve <id> --strategy <current|incoming|both|working>
+                                resolve a conflict, or pass --all for all open conflicts
+  discard | export-checkpoint | verify | gc
   mcp                           MCP server on stdio (headless, or --bridge to the live app)
   help                          this text
   --version                     print the version
 
 OPTIONS
   --project <p.botproj>          open this project first (headless)
+  --repo <dir>                  open a repository (also discovered from the current directory)
+  --worktree <id>               select its worktree (default: main)
+  --automation-read-root <dir>   required when starting MCP
+  --automation-write-root <dir>  required when starting MCP
   --demo                        open the built-in demo project (headless)
   --save                        save the project back to --project when done; runs saving one
                                 project take turns, so each edits what the last one saved
@@ -120,7 +133,7 @@ VALUES
   Times: 254016000000 ticks per second; most commands also take seconds=, frame= or timecode=.
 
 EXIT STATUS
-  0 success · 1 a command failed, or export/render drew offline media without --allow-offline
+  0 success · 1 command failure, merge conflict, or export/render offline media
   · 2 usage error
 ";
 
@@ -171,6 +184,14 @@ enum Backend {
 
 impl Backend {
     fn open(a: &Args) -> Self {
+        Self::open_with(a, true)
+    }
+
+    fn open_with(a: &Args, discover: bool) -> Self {
+        Self::open_scoped(a, discover, None)
+    }
+
+    fn open_scoped(a: &Args, discover: bool, roots: Option<filmcraft_engine::vcs::AutomationRoots>) -> Self {
         if let Some(addr) = a.opt("--bridge") {
             if a.opt("--project").is_some() || a.flag("--demo") {
                 usage("--bridge drives the running app; open projects there (exec file.open path=…)");
@@ -178,16 +199,43 @@ impl Backend {
             return Backend::Bridge(BridgeClient::new(addr).unwrap_or_else(|e| usage(e)));
         }
         let mut s = Session::default();
-        // user export presets (and other per-user libraries) from the data directory
-        if let Some(dir) = a.opt("--data-dir").map(std::path::PathBuf::from).or_else(filmcraft_engine::autosave::default_data_dir) {
+        if let Some(roots) = &roots {
+            s.set_automation_roots(roots.clone());
+        }
+        // A scoped session uses built-in presets unless its operator names a data directory.
+        let data_dir = a.opt("--data-dir").map(std::path::PathBuf::from);
+        if let Some(roots) = &roots {
+            if let Some(dir) = data_dir {
+                s.export_presets.set_scoped_dir(&dir, roots).unwrap_or_else(|e| fail(e));
+            }
+        } else if let Some(dir) = data_dir.or_else(filmcraft_engine::autosave::default_data_dir) {
             s.export_presets.set_dir(&dir);
         }
-        if let Some(p) = a.opt("--project") {
+        if let Some(repo) = a.opt("--repo").filter(|_| discover) {
+            s.execute("vcs.open", json!({"repo":repo,"worktree":a.opt("--worktree")})).unwrap_or_else(|e| fail(e));
+        } else if let Some(p) = a.opt("--project") {
             if let Err(e) = s.execute("file.open", json!({"path": p})) {
                 fail(e);
             }
         } else if a.flag("--demo") {
             let _ = s.execute("file.openDemoProject", json!({}));
+        } else if discover && let Ok(cwd) = std::env::current_dir() {
+            let discovered = if let Some(roots) = &roots {
+                roots.discover_repository(&cwd).unwrap_or_else(|e| fail(e))
+            } else {
+                match filmcraft_vcs::Repository::discover(&cwd) {
+                    Ok(found) => Some(found),
+                    Err(filmcraft_vcs::VcsError::NotFound { .. }) => None,
+                    Err(error) => fail(error),
+                }
+            };
+            match discovered {
+                Some((repo, id)) => {
+                    s.execute("vcs.open", json!({"repo":repo, "worktree":a.opt("--worktree").or(id.as_deref())})).unwrap_or_else(|e| fail(e));
+                }
+                None if a.opt("--worktree").is_none() => {}
+                None => fail("no repository found for --worktree"),
+            }
         }
         Backend::Local(Box::new(s))
     }
@@ -218,10 +266,7 @@ impl Backend {
         let r = if let Some(p) = a.opt("--save-as") {
             Some(self.exec("file.saveAs", json!({"path": p})).await)
         } else if a.flag("--save") {
-            match a.opt("--project") {
-                Some(p) => Some(self.exec("file.save", json!({"path": p})).await),
-                None => Some(self.exec("file.save", json!({})).await),
-            }
+            Some(self.exec("file.save", json!({})).await)
         } else {
             None
         };
@@ -356,6 +401,7 @@ async fn cli() {
         "export" => cli_export(&a).await,
         "render" => cli_render(&a).await,
         "mcp" => cli_mcp(&a).await,
+        command if vcs::SUBCOMMANDS.contains(&command) => vcs::dispatch(&a, command).await,
         other => usage(format!("unknown subcommand `{other}`")),
     }
 }
@@ -573,16 +619,26 @@ async fn cli_render(a: &Args) {
 }
 
 async fn cli_mcp(a: &Args) {
-    if let Some(opt) = a.unknown_opt(&["--bridge", "--project", "--demo", "--data-dir"]) {
+    if let Some(opt) =
+        a.unknown_opt(&["--bridge", "--project", "--demo", "--data-dir", "--repo", "--worktree", "--automation-read-root", "--automation-write-root"])
+    {
         usage(format!("unknown mcp option `{opt}`"));
     }
+    let root = |name| a.opt(name).unwrap_or_else(|| usage(format!("mcp requires {name}")));
+    let roots = filmcraft_engine::vcs::AutomationRoots::new(root("--automation-read-root"), root("--automation-write-root")).unwrap_or_else(|e| fail(e));
     let server = match a.opt("--bridge") {
         Some(addr) => filmcraft_automation::FilmcraftMcp::bridge(addr).unwrap_or_else(|e| usage(e)),
-        None => match Backend::open(a) {
+        None => match Backend::open_scoped(a, true, Some(roots.clone())) {
             Backend::Local(s) => filmcraft_automation::FilmcraftMcp::headless(*s),
             Backend::Bridge(_) => usage("mcp: use --bridge ADDR to drive a running app"),
         },
     };
+    let server = server.with_roots(roots);
+    if a.opt("--bridge").is_some()
+        && let Some(repo) = a.opt("--repo")
+    {
+        server.run("vcs.open", json!({"repo":absolute(repo),"worktree":a.opt("--worktree")})).await.unwrap_or_else(|e| fail(e));
+    }
     if let Err(e) = server.serve_stdio().await {
         fail(format!("mcp: {e}"));
     }

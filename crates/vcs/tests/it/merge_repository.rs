@@ -59,9 +59,9 @@ fn can_stage_a_clean_merge_and_create_an_explicit_merge_checkpoint() {
     assert_eq!(staged.head_commit, initial.id);
     assert!(matches!(
         repo.merge_into_worktree("main", MergeSource::Commit(next.id), MergeOptions { expected_revision: Some(old.working_revision), ..opts.clone() }),
-        Err(VcsError::StaleRevision { .. })
+        Err(VcsError::MergeInProgress { .. })
     ));
-    repo.discard_changes("main").unwrap();
+    repo.abort_merge("main").unwrap();
     let MergeOutcome::Merged { commit: Some(id), .. } =
         repo.merge_into_worktree("main", MergeSource::Commit(next.id), MergeOptions { auto_commit: true, ..opts }).unwrap()
     else {
@@ -191,14 +191,15 @@ fn publishes_a_playable_timeline_with_both_generated_takes() {
 }
 
 #[test]
-fn conflicts_leave_worktree_and_ref_bytes_untouched() {
+fn dry_run_leaves_worktree_and_ref_bytes_untouched() {
     let (_tmp, repo, initial) = new_repo();
     branch(&repo, &initial);
     let ours = checkpoint(&repo, "main", "Ours");
     let theirs = checkpoint(&repo, "other", "Theirs");
     let paths = ["refs/heads.json", "worktrees/main/worktree.json", "worktrees/main/project.botproj"].map(|file| repo.root().join(file));
     let before = paths.each_ref().map(|file| fs::read(file).unwrap());
-    let MergeOutcome::Conflicts { project, conflicts, .. } = repo.merge_into_worktree("main", MergeSource::Commit(theirs.id), MergeOptions::default()).unwrap()
+    let MergeOutcome::Conflicts { project, conflicts, .. } =
+        repo.merge_into_worktree("main", MergeSource::Commit(theirs.id), MergeOptions { dry_run: true, ..Default::default() }).unwrap()
     else {
         panic!("expected conflict")
     };
@@ -206,6 +207,7 @@ fn conflicts_leave_worktree_and_ref_bytes_untouched() {
     assert_eq!(conflicts.len(), 1);
     assert_eq!(repo.resolve_branch("main").unwrap(), ours.id);
     assert_eq!(paths.map(|file| fs::read(file).unwrap()), before);
+    assert!(repo.merge_state("main").unwrap().is_none());
 }
 
 #[test]

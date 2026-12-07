@@ -9,8 +9,9 @@ use filmcraft_project::{EntityUid, Project, ProjectView};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ArtifactPolicy, Commit, CommitId, CommitOptions, MergeOptions, MergeOutcome, MergeSource, ObjectId, Result, RevisionId, SaveOptions, SnapshotId, VcsError,
-    WorktreeHead, WorktreeMeta, WorktreeStatus, encode_snapshot,
+    ArtifactPolicy, Commit, CommitId, CommitOptions, ConflictStatus, FinishMergeOptions, MergeOptions, MergeOutcome, MergeSource, MergeState, ObjectId,
+    ResolutionReport, ResolutionStrategy, ResolveOptions, Result, RevisionId, SaveOptions, SnapshotId, TrackedConflict, VcsError, WorktreeHead, WorktreeMeta,
+    WorktreeStatus, encode_snapshot,
     error::corrupt,
     paths::rebase_media_paths,
     repo::{Heads, Repository, branch_tip, checkpoint},
@@ -20,6 +21,7 @@ use crate::{
 };
 
 const WORKTREE_FORMAT: &str = "botanical.vcs.worktree";
+const MERGE_FORMAT: &str = "botanical.vcs.merge";
 pub(crate) const WORKTREE_STAGING_PREFIX: &str = ".staging-";
 
 impl Repository {
@@ -42,6 +44,7 @@ impl Repository {
         let _repo = self.lock()?;
         let worktree = self.lock_worktree(id)?;
         if !force {
+            worktree.require_no_merge()?;
             require_clean(&self.status_locked(&worktree)?)?;
         }
         let retired = self.staging_directory()?;
@@ -70,6 +73,9 @@ impl Repository {
     pub fn save_working(&self, id: &str, project: &Project, opts: SaveOptions) -> Result<RevisionId> {
         let worktree = self.lock_worktree(id)?;
         let mut meta = worktree.meta()?;
+        if worktree.merge_state()?.is_some() {
+            crate::merge::validate_resolution(project)?;
+        }
         check_revision(opts.expected_revision, meta.working_revision)?;
         worktree.working_bytes(&meta)?;
         let bytes = working_bytes(project)?;
@@ -106,7 +112,19 @@ impl Repository {
     fn commit_observed(&self, id: &str, opts: CommitOptions, observe: &mut impl FnMut(CommitStage)) -> Result<Commit> {
         let _repo = self.lock()?;
         let worktree = self.lock_worktree(id)?;
+        self.commit_locked(&worktree, opts, observe)
+    }
+
+    fn commit_locked(&self, worktree: &LockedWorktree<'_>, mut opts: CommitOptions, observe: &mut impl FnMut(CommitStage)) -> Result<Commit> {
         let meta = worktree.meta()?;
+        let merge = worktree.merge_state()?;
+        if let Some(state) = &merge {
+            let count = state.summary().open_conflicts;
+            if count != 0 {
+                return Err(VcsError::UnresolvedConflicts { worktree: meta.id, count });
+            }
+            opts.extra_parents = vec![state.theirs];
+        }
         let heads = self.heads()?;
         let head = resolve_head(&heads, &meta.head)?;
         if let Some(expected) = opts.expected_revision {
@@ -119,9 +137,12 @@ impl Repository {
         let parent = self.read_commit(head)?;
         let parents = self.commit_parents(head, &opts.extra_parents)?;
         let mut project = worktree.working(&meta)?;
+        if merge.is_some() {
+            crate::merge::validate_resolution(&project)?;
+        }
         rebase_media_paths(&mut project, &worktree.document(), &self.document())?;
-        let artifacts =
-            self.collect_artifacts(&mut project, Some(&worktree.dir.join("generated")), &parent.payload.artifacts, &opts.cache_items, opts.artifact_policy)?;
+        let previous = if let Some(state) = &merge { self.merge_artifacts(&project, state.ours, state.theirs)? } else { parent.payload.artifacts.clone() };
+        let artifacts = self.collect_artifacts(&mut project, Some(&worktree.dir.join("generated")), &previous, &opts.cache_items, opts.artifact_policy)?;
         observe(CommitStage::ArtifactsWritten);
         let (snapshot, bytes) = encode_snapshot(&project)?;
         if !opts.allow_empty && parents.len() == 1 && artifacts == parent.payload.artifacts && self.matches_commit(&project, snapshot, &parent)? {
@@ -133,14 +154,26 @@ impl Repository {
         observe(CommitStage::CommitWritten);
         rebase_media_paths(&mut project, &self.document(), &worktree.document())?;
         let bytes = working_bytes(&project)?;
-        worktree.publish_checkpoint(meta, heads, commit.id, &bytes, observe)?;
+        worktree.publish_checkpoint_observed(
+            meta,
+            heads,
+            commit.id,
+            &bytes,
+            if merge.is_some() { MergeStateUpdate::Remove } else { MergeStateUpdate::Unchanged },
+            observe,
+        )?;
         Ok(commit)
     }
 
-    /// Merge into a clean worktree. A conflicted preview leaves both HEAD and the project alone.
+    /// Merge into a clean worktree. Dry runs leave refs, metadata and working bytes alone.
     pub fn merge_into_worktree(&self, id: &str, source: MergeSource, opts: MergeOptions) -> Result<MergeOutcome> {
+        self.merge_observed(id, source, opts, &mut |_| {})
+    }
+
+    fn merge_observed(&self, id: &str, source: MergeSource, opts: MergeOptions, observe: &mut impl FnMut(CommitStage)) -> Result<MergeOutcome> {
         let _repo = self.lock()?;
         let worktree = self.lock_worktree(id)?;
+        worktree.require_no_merge()?;
         let mut meta = worktree.meta()?;
         let heads = self.heads()?;
         let ours = resolve_head(&heads, &meta.head)?;
@@ -152,59 +185,203 @@ impl Repository {
         }
         require_clean(&self.status_locked(&worktree)?)?;
         check_head(meta.base_commit, ours)?;
-        let theirs = match source {
+        let (theirs, source_label) = match source {
             MergeSource::Branch(branch) => {
                 validate_branch_name(&branch)?;
-                branch_tip(&heads, &branch)?
+                (branch_tip(&heads, &branch)?, branch)
             }
-            MergeSource::Commit(commit) => commit,
+            MergeSource::Commit(commit) => (commit, commit.to_string()),
         };
         let base = self.require_merge_base(ours, theirs)?;
         if base == theirs {
             return Ok(MergeOutcome::AlreadyUpToDate { head: ours });
         }
-        if base == ours && opts.allow_fast_forward {
-            let bytes = self.materialize(&self.read_commit(theirs)?, &worktree.document())?;
-            worktree.publish_checkpoint(meta, heads, theirs, &bytes, &mut |_| {})?;
+        if base == ours && opts.allow_fast_forward && opts.auto_commit {
+            if !opts.dry_run {
+                let bytes = self.materialize(&self.read_commit(theirs)?, &worktree.document())?;
+                worktree.publish_checkpoint_observed(meta, heads, theirs, &bytes, MergeStateUpdate::Unchanged, observe)?;
+            }
             return Ok(MergeOutcome::FastForward { from: ours, to: theirs });
         }
-        let result = self.combine_commits(base, ours, theirs, &opts.project)?;
-        let crate::ProjectMergeResult { mut project, conflicts, stats, warnings } = result;
-        if !conflicts.is_empty() {
-            return Ok(MergeOutcome::Conflicts { base, ours, theirs, project: Box::new(project), conflicts, stats, warnings });
-        }
-        let commit = if opts.auto_commit {
-            let [our_commit, their_commit] = [self.read_commit(ours)?, self.read_commit(theirs)?];
-            // Keep original metadata for either branch's cache entry, selected by the path
-            // in the merged project. The collector verifies every referenced artifact.
-            let mut previous = their_commit.payload.artifacts;
-            for (uid, record) in our_commit.payload.artifacts {
-                let selected = project.items.values().find(|item| item.uid == Some(uid)).and_then(|item| item.as_media());
-                if selected.is_some_and(|media| matches!(&media.media, filmcraft_project::MediaRef::File { path } if path == &crate::paths::artifact_rel_path(record.id, &record.ext))) {
-                    previous.insert(uid, record);
+        let crate::ProjectMergeResult { mut project, conflicts, stats, warnings } = self.combine_commits(base, ours, theirs, &opts.project)?;
+        let mut working_revision = None;
+        let mut commit = None;
+        if !opts.dry_run {
+            if conflicts.is_empty() && opts.auto_commit {
+                let previous = self.merge_artifacts(&project, ours, theirs)?;
+                let policy = ArtifactPolicy { cache_narrations: false, cache_generated: false, ..Default::default() };
+                let artifacts = self.collect_artifacts(&mut project, None, &previous, &BTreeSet::new(), policy)?;
+                let (snapshot, bytes) = encode_snapshot(&project)?;
+                self.write_snapshot(snapshot, &bytes)?;
+                observe(CommitStage::SnapshotWritten);
+                let merged = self.write_commit(checkpoint(snapshot, vec![ours, theirs], artifacts, opts.author, opts.message))?;
+                observe(CommitStage::CommitWritten);
+                rebase_media_paths(&mut project, &self.document(), &worktree.document())?;
+                worktree.publish_checkpoint_observed(meta, heads, merged.id, &working_bytes(&project)?, MergeStateUpdate::Unchanged, observe)?;
+                commit = Some(merged.id);
+            } else {
+                for (id, ext) in self.project_artifacts(&project, &self.document()) {
+                    self.verify_artifact(id, &ext)?;
                 }
+                let (initial_snapshot, bytes) = encode_snapshot(&project)?;
+                self.write_snapshot(initial_snapshot, &bytes)?;
+                observe(CommitStage::SnapshotWritten);
+                let state = MergeState {
+                    format: MERGE_FORMAT.into(),
+                    version: 1,
+                    base,
+                    ours,
+                    theirs,
+                    source_label,
+                    message: opts.message,
+                    author: opts.author,
+                    initial_snapshot,
+                    conflicts: conflicts.iter().cloned().map(|conflict| TrackedConflict { conflict, status: ConflictStatus::Open }).collect(),
+                    stats: stats.clone(),
+                    warnings: warnings.clone(),
+                    started_at: now(),
+                };
+                working_revision = Some(self.stage_merge(&worktree, &mut meta, &project, &state, observe)?);
             }
-            let policy = ArtifactPolicy { cache_narrations: false, cache_generated: false, ..Default::default() };
-            let artifacts = self.collect_artifacts(&mut project, None, &previous, &BTreeSet::new(), policy)?;
-            let (snapshot, bytes) = encode_snapshot(&project)?;
-            self.write_snapshot(snapshot, &bytes)?;
-            let commit = self.write_commit(checkpoint(snapshot, vec![ours, theirs], artifacts, opts.author, opts.message))?;
-            rebase_media_paths(&mut project, &self.document(), &worktree.document())?;
-            worktree.publish_checkpoint(meta, heads, commit.id, &working_bytes(&project)?, &mut |_| {})?;
-            Some(commit.id)
+        }
+        if conflicts.is_empty() {
+            Ok(MergeOutcome::Merged { base, ours, theirs, commit, working_revision, stats, warnings })
         } else {
-            for (id, ext) in self.project_artifacts(&project, &self.document()) {
-                self.verify_artifact(id, &ext)?;
+            Ok(MergeOutcome::Conflicts { base, ours, theirs, working_revision, project: Box::new(project), conflicts, stats, warnings })
+        }
+    }
+
+    fn merge_artifacts(&self, project: &Project, ours: CommitId, theirs: CommitId) -> Result<BTreeMap<EntityUid, crate::ArtifactRecord>> {
+        let mut previous = self.read_commit(theirs)?.payload.artifacts;
+        for (uid, record) in self.read_commit(ours)?.payload.artifacts {
+            let selected = project.items.values().find(|item| item.uid == Some(uid)).and_then(|item| item.as_media());
+            if selected.is_some_and(
+                |media| matches!(&media.media, filmcraft_project::MediaRef::File { path } if path == &crate::paths::artifact_rel_path(record.id, &record.ext)),
+            ) {
+                previous.insert(uid, record);
             }
-            rebase_media_paths(&mut project, &self.document(), &worktree.document())?;
-            let bytes = working_bytes(&project)?;
-            meta.working_revision = revision(&bytes);
-            meta.updated_at = now();
-            worktree.prepare(&meta, Some(&bytes), Publication::Worktree)?;
-            worktree.recover()?;
-            None
+        }
+        Ok(previous)
+    }
+
+    fn stage_merge(
+        &self,
+        worktree: &LockedWorktree<'_>,
+        meta: &mut WorktreeMeta,
+        project: &Project,
+        state: &MergeState,
+        observe: &mut impl FnMut(CommitStage),
+    ) -> Result<RevisionId> {
+        let mut project = project.clone();
+        rebase_media_paths(&mut project, &self.document(), &worktree.document())?;
+        let bytes = working_bytes(&project)?;
+        meta.working_revision = revision(&bytes);
+        meta.updated_at = now();
+        write_json(&worktree.dir.join(".merge.next"), state)?;
+        observe(CommitStage::MergeStaged);
+        worktree.prepare_with_merge(meta, Some(&bytes), Publication::Worktree, MergeStateUpdate::Stage, observe)?;
+        worktree.recover_observed(observe)?;
+        Ok(meta.working_revision)
+    }
+
+    pub fn merge_state(&self, id: &str) -> Result<Option<MergeState>> {
+        self.lock_worktree(id)?.merge_state()
+    }
+
+    pub fn resolve_conflict(&self, id: &str, conflict_id: &str, strategy: ResolutionStrategy, opts: ResolveOptions) -> Result<(ResolutionReport, RevisionId)> {
+        let (mut reports, revision) = self.resolve_observed(id, Some(conflict_id), strategy, opts, &mut |_| {})?;
+        let report = reports.pop().ok_or_else(|| not_found("conflict", conflict_id))?;
+        Ok((report, revision))
+    }
+
+    pub fn resolve_all_conflicts(&self, id: &str, strategy: ResolutionStrategy, opts: ResolveOptions) -> Result<(Vec<ResolutionReport>, RevisionId)> {
+        self.resolve_observed(id, None, strategy, opts, &mut |_| {})
+    }
+
+    fn resolve_observed(
+        &self,
+        id: &str,
+        conflict_id: Option<&str>,
+        strategy: ResolutionStrategy,
+        opts: ResolveOptions,
+        observe: &mut impl FnMut(CommitStage),
+    ) -> Result<(Vec<ResolutionReport>, RevisionId)> {
+        let _repo = self.lock()?;
+        let worktree = self.lock_worktree(id)?;
+        let mut meta = worktree.meta()?;
+        if let Some(expected) = opts.expected_revision {
+            check_revision(expected, meta.working_revision)?;
+        }
+        let mut state = worktree.require_merge()?;
+        let indices = if let Some(id) = conflict_id {
+            let matched = state.conflicts.iter().position(|entry| entry.conflict.id == id);
+            let index = if let Some(index) = matched {
+                index
+            } else {
+                let mut matches = state.conflicts.iter().enumerate().filter(|(_, entry)| !id.is_empty() && entry.conflict.id.starts_with(id));
+                let (index, _) = matches.next().ok_or_else(|| not_found("conflict", id))?;
+                if matches.next().is_some() {
+                    return Err(VcsError::Merge { detail: format!("conflict prefix {id:?} is ambiguous") });
+                }
+                index
+            };
+            vec![index]
+        } else {
+            state.conflicts.iter().enumerate().filter_map(|(index, entry)| (entry.status == ConflictStatus::Open).then_some(index)).collect()
         };
-        Ok(MergeOutcome::Merged { base, ours, theirs, commit, stats, warnings })
+        if indices.is_empty() {
+            return Ok((vec![], meta.working_revision));
+        }
+        let mut project = worktree.working(&meta)?;
+        rebase_media_paths(&mut project, &worktree.document(), &self.document())?;
+        let mut reports = Vec::new();
+        for index in indices {
+            let entry = &mut state.conflicts[index];
+            let artifacts = crate::resolve_project_conflict(&mut project, entry, strategy)?;
+            let created_tracks = artifacts.created_tracks.clone();
+            let conflict_id = entry.conflict.id.clone();
+            entry.status = ConflictStatus::Resolved { strategy, resolved_at: now(), note: opts.note.clone(), artifacts };
+            reports.push(ResolutionReport { conflict_id, strategy, created_tracks, remaining_open: state.summary().open_conflicts });
+        }
+        for (id, ext) in self.project_artifacts(&project, &self.document()) {
+            self.verify_artifact(id, &ext)?;
+        }
+        let revision = self.stage_merge(&worktree, &mut meta, &project, &state, observe)?;
+        Ok((reports, revision))
+    }
+
+    pub fn finish_merge(&self, id: &str, opts: FinishMergeOptions) -> Result<Commit> {
+        let _repo = self.lock()?;
+        let worktree = self.lock_worktree(id)?;
+        let state = worktree.require_merge()?;
+        self.commit_locked(
+            &worktree,
+            CommitOptions {
+                author: opts.author.unwrap_or(state.author),
+                message: opts.message.unwrap_or(state.message),
+                expected_revision: opts.expected_revision,
+                ..CommitOptions::default()
+            },
+            &mut |_| {},
+        )
+    }
+
+    pub fn abort_merge(&self, id: &str) -> Result<WorktreeMeta> {
+        self.abort_observed(id, &mut |_| {})
+    }
+
+    fn abort_observed(&self, id: &str, observe: &mut impl FnMut(CommitStage)) -> Result<WorktreeMeta> {
+        let _repo = self.lock()?;
+        let worktree = self.lock_worktree(id)?;
+        let state = worktree.require_merge()?;
+        let mut meta = worktree.meta()?;
+        check_head(state.ours, self.resolve_head(&meta.head)?)?;
+        let bytes = self.materialize(&self.read_commit(state.ours)?, &worktree.document())?;
+        meta.working_revision = revision(&bytes);
+        meta.updated_at = now();
+        worktree.prepare_with_merge(&meta, Some(&bytes), Publication::Worktree, MergeStateUpdate::Remove, observe)?;
+        worktree.recover_observed(observe)?;
+        Ok(meta)
     }
 
     pub fn switch_branch(&self, id: &str, branch: &str, force: bool) -> Result<WorktreeMeta> {
@@ -219,6 +396,7 @@ impl Repository {
     pub fn discard_changes(&self, id: &str) -> Result<WorktreeMeta> {
         let _repo = self.lock()?;
         let worktree = self.lock_worktree(id)?;
+        worktree.require_no_merge()?;
         let meta = worktree.meta()?;
         let commit = self.resolve_head(&meta.head)?;
         self.reset_worktree(&worktree, meta.clone(), meta.head, commit)
@@ -227,6 +405,7 @@ impl Repository {
     fn checkout(&self, id: &str, head: WorktreeHead, force: bool) -> Result<WorktreeMeta> {
         let _repo = self.lock()?;
         let worktree = self.lock_worktree(id)?;
+        worktree.require_no_merge()?;
         let target = self.resolve_head(&head)?;
         if let WorktreeHead::Attached { branch } = &head {
             self.require_unoccupied(branch, Some(id))?;
@@ -263,6 +442,7 @@ impl Repository {
             head_moved_since_base: head_commit != meta.base_commit,
             working_revision: meta.working_revision,
             dirty,
+            merge: worktree.merge_state()?.map(|state| state.summary()),
         })
     }
 
@@ -446,6 +626,33 @@ impl LockedWorktree<'_> {
         Ok(filmcraft_format::decode(&self.working_bytes(meta)?)?.project)
     }
 
+    pub(crate) fn merge_state(&self) -> Result<Option<MergeState>> {
+        optional(self.read_merge(&self.dir.join("merge.json"), &self.meta()?))
+    }
+
+    fn read_merge(&self, path: &Path, meta: &WorktreeMeta) -> Result<MergeState> {
+        let state: MergeState = read_json(path)?;
+        if state.format != MERGE_FORMAT || state.version != 1 || state.ours != meta.base_commit {
+            return Err(corrupt(format!("invalid merge state for {:?}", self.id)));
+        }
+        let ids = state.conflicts.iter().map(|entry| &entry.conflict.id).collect::<BTreeSet<_>>();
+        if ids.len() != state.conflicts.len() || state.stats.conflicts != ids.len() {
+            return Err(corrupt(format!("inconsistent conflict list for {:?}", self.id)));
+        }
+        Ok(state)
+    }
+
+    fn require_merge(&self) -> Result<MergeState> {
+        self.merge_state()?.ok_or_else(|| VcsError::NoMergeInProgress { worktree: self.id.clone() })
+    }
+
+    fn require_no_merge(&self) -> Result<()> {
+        if self.merge_state()?.is_some() {
+            return Err(VcsError::MergeInProgress { worktree: self.id.clone() });
+        }
+        Ok(())
+    }
+
     fn working_bytes(&self, meta: &WorktreeMeta) -> Result<Vec<u8>> {
         let bytes = read_bounded(&self.document(), MAX_PROJECT_BYTES)?;
         if revision(&bytes) != meta.working_revision {
@@ -454,12 +661,13 @@ impl LockedWorktree<'_> {
         Ok(bytes)
     }
 
-    fn publish_checkpoint(
+    fn publish_checkpoint_observed(
         &self,
         mut meta: WorktreeMeta,
         mut heads: Heads,
         target: CommitId,
         bytes: &[u8],
+        merge_state: MergeStateUpdate,
         observe: &mut impl FnMut(CommitStage),
     ) -> Result<()> {
         let updated_revision = revision(bytes);
@@ -478,7 +686,7 @@ impl LockedWorktree<'_> {
         meta.working_revision = updated_revision;
         meta.updated_at = now();
         let update_refs = matches!(publication, Publication::Branch { .. });
-        self.prepare_observed(&meta, updated_project, publication, observe)?;
+        self.prepare_with_merge(&meta, updated_project, publication, merge_state, observe)?;
         if update_refs {
             self.repo.write_heads(&heads)?;
             observe(CommitStage::RefPublished);
@@ -497,15 +705,22 @@ impl LockedWorktree<'_> {
     }
 
     fn prepare(&self, meta: &WorktreeMeta, project: Option<&[u8]>, publication: Publication) -> Result<()> {
-        self.prepare_observed(meta, project, publication, &mut |_| {})
+        self.prepare_with_merge(meta, project, publication, MergeStateUpdate::Unchanged, &mut |_| {})
     }
 
-    fn prepare_observed(&self, meta: &WorktreeMeta, project: Option<&[u8]>, publication: Publication, observe: &mut impl FnMut(CommitStage)) -> Result<()> {
+    fn prepare_with_merge(
+        &self,
+        meta: &WorktreeMeta,
+        project: Option<&[u8]>,
+        publication: Publication,
+        merge_state: MergeStateUpdate,
+        observe: &mut impl FnMut(CommitStage),
+    ) -> Result<()> {
         if let Some(bytes) = project {
             replace(&self.dir.join(".project.next"), bytes)?;
             observe(CommitStage::ProjectStaged);
         }
-        write_json(&self.dir.join(".pending.json"), &Pending { meta: meta.clone(), project_staged: project.is_some(), publication })?;
+        write_json(&self.dir.join(".pending.json"), &Pending { meta: meta.clone(), project_staged: project.is_some(), publication, merge_state })?;
         observe(CommitStage::UpdatePrepared);
         Ok(())
     }
@@ -517,8 +732,11 @@ impl LockedWorktree<'_> {
     fn recover_observed(&self, observe: &mut impl FnMut(CommitStage)) -> Result<()> {
         let journal = self.dir.join(".pending.json");
         let staged = self.dir.join(".project.next");
+        let staged_merge = self.dir.join(".merge.next");
+        let merge_path = self.dir.join("merge.json");
         let Some(pending) = optional(read_json::<Pending>(&journal))? else {
             self.remove_staged_project(&staged)?;
+            self.remove_staged_project(&staged_merge)?;
             return Ok(());
         };
         validate_meta(&pending.meta, &self.id)?;
@@ -534,10 +752,29 @@ impl LockedWorktree<'_> {
                 observe(CommitStage::ProjectPublished);
             }
             self.working_bytes(&pending.meta)?;
+            match pending.merge_state {
+                MergeStateUpdate::Unchanged => {}
+                MergeStateUpdate::Stage => {
+                    if optional(self.read_merge(&staged_merge, &pending.meta))?.is_some() {
+                        fs::rename(&staged_merge, &merge_path)?;
+                        sync_dir(&self.dir)?;
+                    } else {
+                        self.read_merge(&merge_path, &pending.meta)?;
+                    }
+                    observe(CommitStage::MergePublished);
+                }
+                MergeStateUpdate::Remove => {
+                    self.remove_staged_project(&merge_path)?;
+                    observe(CommitStage::MergePublished);
+                }
+            }
             write_json(&self.dir.join("worktree.json"), &pending.meta)?;
             observe(CommitStage::MetadataPublished);
-        } else if pending.project_staged {
-            self.remove_staged_project(&staged)?;
+        } else {
+            if pending.project_staged {
+                self.remove_staged_project(&staged)?;
+            }
+            self.remove_staged_project(&staged_merge)?;
         }
         fs::remove_file(journal)?;
         sync_dir(&self.dir)?;
@@ -624,6 +861,16 @@ struct Pending {
     meta: WorktreeMeta,
     project_staged: bool,
     publication: Publication,
+    #[serde(default)]
+    merge_state: MergeStateUpdate,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+enum MergeStateUpdate {
+    #[default]
+    Unchanged,
+    Stage,
+    Remove,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -650,10 +897,12 @@ enum CommitStage {
     ArtifactsWritten,
     SnapshotWritten,
     CommitWritten,
+    MergeStaged,
     ProjectStaged,
     UpdatePrepared,
     RefPublished,
     ProjectPublished,
+    MergePublished,
     MetadataPublished,
 }
 

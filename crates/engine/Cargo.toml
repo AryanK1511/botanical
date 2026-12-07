@@ -19,6 +19,7 @@ speech-download = ["filmcraft-speech/download"]
 neural-voices = ["filmcraft-tts/kokoro", "speech-download"]
 
 [dependencies]
+filmcraft-vcs = { workspace = true }
 filmcraft-time = { workspace = true }
 filmcraft-geom = { workspace = true }
 filmcraft-color = { workspace = true }
@@ -47,6 +48,9 @@ chrono = { workspace = true }
 craft-docpath = { workspace = true }
 web-time = "1"
 image = { version = "0.25", default-features = false, features = ["png", "gif"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+base64 = "0.23"
 
 [dev-dependencies]
 filmcraft-testkit = { workspace = true }

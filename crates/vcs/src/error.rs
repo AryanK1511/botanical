@@ -20,6 +20,14 @@ pub enum VcsError {
     BranchCheckedOut { branch: String, worktree: String },
     #[error("worktree {worktree:?} has uncommitted changes")]
     DirtyWorktree { worktree: String },
+    #[error("worktree {worktree:?} has a merge in progress; continue or abort it first")]
+    MergeInProgress { worktree: String },
+    #[error("worktree {worktree:?} has no merge in progress")]
+    NoMergeInProgress { worktree: String },
+    #[error("worktree {worktree:?} still has {count} unresolved conflicts")]
+    UnresolvedConflicts { worktree: String, count: usize },
+    #[error("conflict {conflict_id} does not support {strategy}; allowed strategies: {allowed}")]
+    UnsupportedResolution { conflict_id: String, strategy: String, allowed: String },
     #[error("the current project matches its parent checkpoint")]
     EmptyCommit,
     #[error("{target:?} is locked by another operation")]

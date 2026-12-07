@@ -2,7 +2,9 @@ use filmcraft_project::{
     EntityUid, ItemId, Label, Marker, MarkerId, MarkerKind, Mask, MaskPath, ParamValue, Project, SequenceSettings, TrackKind, find_effect,
 };
 use filmcraft_time::Tick;
-use filmcraft_vcs::{ConflictKind, MergeWarning, ProjectMergeResult, merge_projects};
+use filmcraft_vcs::{
+    ConflictKind, ConflictStatus, MergeWarning, ProjectMergeResult, ResolutionStrategy, TrackedConflict, merge_projects, resolve_project_conflict,
+};
 
 use crate::diff_engine::{add_caption, add_clip, project, razor, t};
 
@@ -71,6 +73,10 @@ fn carries_media_time_edits_to_every_surviving_split_piece() {
     deleted.sequence_mut(seq).unwrap().video_tracks[0].items.clear();
     let result = combine(&base, &deleted, &theirs);
     assert!(matches!(result.conflicts[0].kind, ConflictKind::EditVsDelete { .. }));
+    let mut working = result.project;
+    let conflict = TrackedConflict { conflict: result.conflicts[0].clone(), status: ConflictStatus::Open };
+    resolve_project_conflict(&mut working, &conflict, ResolutionStrategy::Theirs).unwrap();
+    assert_eq!(working.sequence(seq).unwrap().video_tracks[0].items[0].markers[0].uid, review.uid);
 }
 
 #[test]
@@ -88,7 +94,12 @@ fn refines_dual_splits_and_reports_a_deleted_cut_site() {
     assert!(pieces.iter().all(|c| c.split_parents.contains(&root)));
     ours.sequence_mut(seq).unwrap().video_tracks[0].items.pop();
     let result = combine(&base, &ours, &theirs);
-    assert!(result.conflicts.iter().any(|c| matches!(c.kind, ConflictKind::CompetingSplit { .. })));
+    let conflict = result.conflicts.into_iter().find(|c| matches!(c.kind, ConflictKind::CompetingSplit { .. })).unwrap();
+    let mut working = result.project;
+    resolve_project_conflict(&mut working, &TrackedConflict { conflict, status: ConflictStatus::Open }, ResolutionStrategy::Theirs).unwrap();
+    let resolved = &working.sequence(seq).unwrap().video_tracks[0].items;
+    let their_pieces = &theirs.sequence(seq).unwrap().video_tracks[0].items;
+    assert_eq!(resolved.iter().map(|clip| clip.uid).collect::<Vec<_>>(), their_pieces.iter().map(|clip| clip.uid).collect::<Vec<_>>());
 }
 
 #[test]
@@ -189,6 +200,13 @@ fn holds_the_nested_clip_that_would_close_a_cycle() {
     assert!(result.conflicts.iter().any(|c| matches!(c.kind, ConflictKind::NestCycle { .. })));
     assert_eq!(result.project.sequence(a).unwrap().video_tracks[0].items[0].item, b);
     assert_eq!(result.project.sequence(b).unwrap().video_tracks[0].items[0].item, c);
+    let mut working = result.project;
+    let conflict = result.conflicts.into_iter().find(|c| matches!(c.kind, ConflictKind::NestCycle { .. })).unwrap();
+    let tracked = TrackedConflict { conflict, status: ConflictStatus::Open };
+    assert!(resolve_project_conflict(&mut working, &tracked, ResolutionStrategy::Theirs).unwrap_err().to_string().contains("cycle"));
+    working.sequence_mut(a).unwrap().video_tracks[0].items.clear();
+    resolve_project_conflict(&mut working, &tracked, ResolutionStrategy::Theirs).unwrap();
+    assert_eq!(working.sequence(b).unwrap().video_tracks[0].items[0].item, a);
 }
 
 fn add_nest(project: &mut Project, seq: ItemId, nested: ItemId, start: i64) {
@@ -226,7 +244,17 @@ fn keeps_a_j_cut_through_ripple_and_flags_a_locked_partner() {
     sequence.audio_tracks[0].locked = true;
     sequence.audio_tracks[0].items[0].start += t(2);
     let result = combine(&base, &ours, &theirs);
-    assert!(result.conflicts.iter().any(|c| matches!(c.kind, ConflictKind::LinkedSyncBroken { .. })));
+    let conflict = result.conflicts.into_iter().find(|c| matches!(c.kind, ConflictKind::LinkedSyncBroken { .. })).unwrap();
+    let ConflictKind::LinkedSyncBroken { theirs_starts: Some((video, audio)), .. } = conflict.kind else { panic!("missing branch times") };
+    let tracked = TrackedConflict { conflict, status: ConflictStatus::Open };
+    let mut working = result.project;
+    working.sequence_mut(seq).unwrap().audio_tracks[0].items[0].start = audio + t(1);
+    assert!(resolve_project_conflict(&mut working, &tracked, ResolutionStrategy::Theirs).unwrap_err().to_string().contains("unlock"));
+    working.sequence_mut(seq).unwrap().audio_tracks[0].locked = false;
+    resolve_project_conflict(&mut working, &tracked, ResolutionStrategy::Theirs).unwrap();
+    let resolved = working.sequence(seq).unwrap();
+    assert_eq!(resolved.video_tracks[0].items[1].start, video);
+    assert_eq!(resolved.audio_tracks[0].items[0].start, audio);
 }
 
 #[test]
@@ -329,9 +357,20 @@ fn applies_an_outer_trim_until_it_crosses_a_split() {
     assert_eq!((clips[0].start, clips[0].end(), clips[1].start), (t(1), t(3), t(3)));
 
     trim(&mut theirs, 4);
+    let mark = marker(&mut theirs, 5);
+    let unsplit = &mut theirs.sequence_mut(seq).unwrap().video_tracks[0].items[0];
+    unsplit.markers.push(mark.clone());
+    unsplit.name = "Unsplit edit".into();
     let result = combine(&base, &ours, &theirs);
     assert!(result.conflicts.iter().any(|conflict| matches!(&conflict.kind,
         ConflictKind::CompetingTrim { split: Some(split), .. } if split.pieces.len() == 2)));
     let clips = &result.project.sequence(seq).unwrap().video_tracks[0].items;
     assert_eq!((clips[0].start, clips[0].end(), clips[1].start), (t(0), t(3), t(3)));
+    let conflict = result.conflicts.into_iter().find(|c| matches!(c.kind, ConflictKind::CompetingTrim { split: Some(_), .. })).unwrap();
+    let mut working = result.project;
+    resolve_project_conflict(&mut working, &TrackedConflict { conflict, status: ConflictStatus::Open }, ResolutionStrategy::Theirs).unwrap();
+    let resolved = &working.sequence(seq).unwrap().video_tracks[0].items;
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(resolved[0].markers[0].uid, mark.uid);
+    assert_eq!(resolved[0].name, "Unsplit edit");
 }

@@ -100,8 +100,12 @@ impl Mcp {
     /// Start the headless server (an empty project) and initialise the session. `data_dir` keeps
     /// user presets away from the real data directory.
     fn start(data_dir: &str) -> Self {
+        let root = Path::new(data_dir).parent().expect("automation fixture root");
         let mut child = crate::filmcraft_command()
-            .args(["--data-dir", data_dir, "mcp"])
+            .args(["--data-dir", data_dir, "mcp", "--automation-read-root"])
+            .arg(filmcraft_testkit::workspace_root().join("target"))
+            .arg("--automation-write-root")
+            .arg(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -489,4 +493,78 @@ fn end_frame_of(project: &str) -> Option<u64> {
     let o = crate::filmcraft_command().args(["--project", project, "inspect", "sequence"]).output().ok()?;
     let v: Value = serde_json::from_slice(&o.stdout).ok()?;
     v["video"][0]["items"][0]["endFrame"].as_u64()
+}
+
+#[test]
+fn checkpoint_commands_resolve_a_playable_merge_across_cli_processes() {
+    let scratch = Scratch::new("vcs");
+    let repo = scratch.path("history");
+    let run = |args: &[&str], expected| {
+        let output = crate::filmcraft_command().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(expected), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        serde_json::from_slice::<Value>(&output.stdout).unwrap_or_else(|e| panic!("{args:?}: {e}: {}", String::from_utf8_lossy(&output.stdout)))
+    };
+    run(&["--demo", "init", &repo], 0);
+    run(&["--repo", &repo, "branch", "create", "agent"], 0);
+    run(&["--repo", &repo, "worktree", "add", "agent", "--branch", "agent"], 0);
+    run(&["--repo", &repo, "--worktree", "agent", "--save", "exec", "project.setNotes", "text=Annotated"], 0);
+    run(&["--repo", &repo, "--worktree", "agent", "--save", "exec", "captions.add", "text=Comparison", "seconds=1"], 0);
+    let theirs = run(&["--repo", &repo, "--worktree", "agent", "commit", "-m", "Agent edit"], 0);
+    run(&["--repo", &repo, "--save", "exec", "project.setNotes", "text=Review"], 0);
+    let ours = run(&["--repo", &repo, "commit", "--message", "Human edit"], 0);
+    let previews = scratch.path("previews");
+    let result = run(&["--repo", &repo, "diff", "HEAD", "agent", "--previews", &previews, "--max-width", "96"], 0);
+    assert!(result["previews"].as_array().is_some_and(|previews| !previews.is_empty()));
+    assert!(Path::new(&previews).join("manifest.json").is_file());
+
+    let preview = run(&["--repo", &repo, "merge", "agent", "--dry-run"], 1);
+    assert_eq!(preview["status"], "conflicts");
+    assert!(preview["workingRevision"].is_null());
+    assert_eq!(run(&["--repo", &repo, "conflicts"], 0), json!([]));
+    let result = run(&["--repo", &repo, "merge", "agent"], 1);
+    assert_eq!(result["status"], "conflicts");
+    assert!(result["workingRevision"].is_string());
+    let conflicts = run(&["--repo", &repo, "conflicts", "--open"], 0);
+    assert!(conflicts[0]["id"].as_str().unwrap().starts_with("c-"));
+    assert_eq!(conflicts[0]["allowedStrategies"], json!(["current", "incoming", "working"]));
+    let choices = &conflicts[0]["resolutionChoices"];
+    assert_eq!(choices[0], json!({"strategy":"current","label":"Keep main"}));
+    assert_eq!(choices[1], json!({"strategy":"incoming","label":"Take agent"}));
+    assert_eq!(result["conflicts"][0]["resolutionChoices"], *choices);
+    let text = crate::filmcraft_command().args(["--repo", &repo, "conflicts", "--text"]).output().unwrap();
+    assert!(text.status.success());
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("Keep main (--current)") && text.contains("Take agent (--incoming)"));
+    let id = conflicts[0]["id"].as_str().unwrap();
+    let result = run(&["--repo", &repo, "resolve", "--all", "--current"], 0);
+    assert_eq!(result["resolutions"][0]["strategy"], "current");
+    run(&["--repo", &repo, "--save", "exec", "project.setNotes", "text=Edited working timeline"], 0);
+    let result = run(&["--repo", &repo, "resolve", id, "--working"], 0);
+    assert_eq!(result["resolutions"][0]["strategy"], "working");
+    assert_eq!(run(&["--repo", &repo, "exec", "project.notes"], 0)["text"], "Edited working timeline");
+    let result = run(&["--repo", &repo, "resolve", id, "--theirs"], 0);
+    assert_eq!(result["resolutions"][0]["strategy"], "incoming");
+    let result = run(&["--repo", &repo, "resolve", id, "--incoming"], 0);
+    assert_eq!(result["resolutions"][0]["strategy"], "incoming");
+
+    let cwd = Path::new(&repo).join("worktrees").join("main");
+    let done = crate::filmcraft_command().current_dir(cwd).args(["merge", "--continue"]).output().unwrap();
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    let done: Value = serde_json::from_slice(&done.stdout).unwrap();
+    assert_eq!(done["parents"], json!([ours["id"], theirs["id"]]));
+    let log = run(&["--repo", &repo, "log", "--limit", "1", "--compact"], 0);
+    assert_eq!(log[0], done);
+    run(&["--repo", &repo, "verify"], 0);
+    run(&["--repo", &repo, "gc"], 0);
+}
+
+#[test]
+fn mcp_requires_both_roots_and_refuses_a_repository_outside_them() {
+    let scratch = Scratch::new("vcs-roots");
+    assert_eq!(crate::filmcraft_command().arg("mcp").output().unwrap().status.code(), Some(2));
+    let mut client = Mcp::start(&scratch.path("data"));
+    let outside = scratch.0.parent().unwrap().join(format!("denied-{}", std::process::id()));
+    let result = client.request("tools/call", json!({"name":"vcs_init","arguments":{"path":outside}}));
+    assert_eq!(result["result"]["isError"], true, "{result}");
+    assert!(!outside.exists());
 }

@@ -316,3 +316,38 @@ case-insensitive, while metadata lookup never falls back to a different case var
 The metadata map and project file format are unchanged. Older preferences that used the
 new reserved `metadata:` prefix as a literal heading must select that field again using
 its qualified selector; no original metadata value is rewritten.
+
+## Checkpoint commands
+
+Call these through `engine.execute`. Unless noted, an optional `repo` selects the repository
+and an optional `worktree` selects its editable copy. Omit both after opening a worktree to use
+the active session's binding. Read `command.list` for the full parameter definitions.
+
+| Command | Parameters and result |
+|---|---|
+| `vcs.init` | `path`, optional `from`, `branch`, `message`, `author`, `authorKind`, `open`. Returns the first checkpoint. |
+| `vcs.open` | `repo` and optional `worktree`. Opens the working project and view. |
+| `vcs.status` | Returns HEAD, the working revision, whether there are saved or unsaved changes, and merge progress. |
+| `vcs.commit` | `message` and optional `author`, `authorKind`, `expectedRevision`, `expectedHead`, `allowEmpty`, `cacheItems`. Saves live edits and publishes a checkpoint. |
+| `vcs.log` | Optional `rev` and `limit`. Returns checkpoints and parent IDs. |
+| `vcs.branch.list` | Returns each branch and its checked-out worktree. |
+| `vcs.branch.create` | `name`, optional `at` and `switch`. |
+| `vcs.branch.delete` | `name` and optional `force`. |
+| `vcs.branch.rename` | `old` and `new`. |
+| `vcs.switch` | `branch` or `rev`, optional `detach` and `force`. Reloads the bound timeline. |
+| `vcs.worktree.list` | Returns each worktree's status. |
+| `vcs.worktree.add` | `id` and optionally `branch`, `createBranch` or `rev`. |
+| `vcs.worktree.remove` | `id` and optional `force`. |
+| `vcs.diff` | Optional `from`, `to`, `previewsDir`, `maxWidth`, `maxPreviews`, `sideBySide`, `includeCaptions`, `skipIdentical`. Returns a structured diff and summary. |
+| `vcs.merge` | `source`, optional `dryRun`, `noFastForward`, `noCommit`, `message` and author fields. Returns `upToDate`, `fastForward`, `merged` or `conflicts` in `status`. |
+| `vcs.merge.continue` | Optional `message` and author fields. Publishes the two-parent checkpoint. |
+| `vcs.merge.abort` | Reopens the original project and clears the merge state. |
+| `vcs.conflicts` | Optional `onlyOpen`. Returns statuses, details, allowed strategies, and labeled `resolutionChoices`. |
+| `vcs.resolve` | `id` or `all`, `strategy` (`current`, `incoming`, `both`, or `working`), optional `note` and `expectedRevision`. Reloads the playable timeline after applying the decision. |
+| `vcs.discard` | Discards uncommitted edits outside a merge. |
+| `vcs.export` | `path`, optional `rev` and `copyArtifacts`. Writes a standalone project. |
+| `vcs.verify` / `vcs.gc` | Verify repository objects and worktrees or collect unreachable objects. |
+
+When a worktree is bound, `vcs.diff` without `to` includes its unsaved timeline edits and
+`vcs.status` reports them as `unsaved`. `file.save` uses the working revision to reject a stale
+write. `file.saveAs` to a standalone file detaches the session from the worktree.

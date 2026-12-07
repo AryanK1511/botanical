@@ -154,6 +154,8 @@ pub fn private_temp_dir() -> std::io::Result<std::path::PathBuf> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
+    #[error(transparent)]
+    Vcs(#[from] filmcraft_vcs::VcsError),
     #[error("unknown command `{0}`")]
     UnknownCommand(String),
     #[error("command `{0}` is not available right now: {1}")]
@@ -527,7 +529,13 @@ pub enum Event {
     RevealInProject(ItemId),
 }
 
+pub mod vcs;
+
 pub struct Session {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub vcs: Option<vcs::WorktreeBinding>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) automation_roots: Option<vcs::AutomationRoots>,
     pub project: Arc<Project>,
     /// Runtime identity of the opened project, stable across edits/undo and renewed on replacement.
     pub project_instance: Arc<()>,
@@ -668,6 +676,10 @@ impl Session {
             document_epoch: 0,
             saved_revision: 1,
             path: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            vcs: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            automation_roots: None,
             state: EditorState {
                 snapping: true,
                 linked_selection: true,
@@ -871,7 +883,49 @@ impl Session {
     }
 
     /// Run a command by id.
-    pub fn execute(&mut self, id: &str, params: Value) -> Result<Value> {
+    pub fn execute(&mut self, id: &str, mut params: Value) -> Result<Value> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(scope) = params.as_object_mut().and_then(|params| params.remove("_automationRoots")) {
+            if self.automation_roots.is_some() {
+                return Err(EngineError::Other("This automation session already has filesystem roots.".into()));
+            }
+            let roots = serde_json::from_value::<vcs::AutomationRoots>(scope).map_err(|e| EngineError::Other(format!("Invalid automation roots: {e}")))?;
+            return self.execute_scoped(id, params, roots);
+        }
+        // Keep the same parameter handling on the web, where host file services are injected.
+        #[cfg(target_arch = "wasm32")]
+        if let Some(params) = params.as_object_mut() {
+            params.remove("_automationRoots");
+        }
+        self.execute_command(id, params)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_automation_roots(&mut self, roots: vcs::AutomationRoots) {
+        if self.automation_roots.is_none() {
+            self.services = Arc::new(vcs::ScopedServices { roots: roots.clone(), inner: self.services.clone() });
+            self.automation_roots = Some(roots);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn execute_scoped(&mut self, id: &str, params: Value, roots: vcs::AutomationRoots) -> Result<Value> {
+        let services = self.services.clone();
+        self.set_automation_roots(roots.revalidate()?);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.execute_command(id, params)));
+        self.automation_roots = None;
+        self.services = services;
+        match result {
+            Ok(result) => result,
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+    }
+
+    fn execute_command(&mut self, id: &str, params: Value) -> Result<Value> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(roots) = &self.automation_roots {
+            roots.check_command(self, id, &params)?;
+        }
         let spec = commands::find(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
         // headless sessions (CLI, MCP, control channel) have no UI frame loop calling
         // `poll_persistence`: apply background mask tracking before each command (#3302)

@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 const MAX_PARAM_NESTING: usize = 64;
 
 /// Options that take a value (`--project p`); every other `--x` is a flag.
-const VALUED: &[&str] = &[
+pub(crate) const VALUED: &[&str] = &[
     "--project",
     "--save-as",
     "--bridge",
@@ -23,6 +23,25 @@ const VALUED: &[&str] = &[
     "--data-dir",
     "--settings",
     "--gpu-rendering",
+    "--repo",
+    "--worktree",
+    "--message",
+    "--author",
+    "--branch",
+    "--from",
+    "--to",
+    "--at",
+    "--strategy",
+    "--previews",
+    "--max-width",
+    "--max-previews",
+    "--limit",
+    "--id",
+    "--note",
+    "--rev",
+    "--create-branch",
+    "--automation-read-root",
+    "--automation-write-root",
 ];
 
 #[derive(Debug, Default)]
@@ -34,14 +53,16 @@ pub struct Args {
 impl Args {
     pub fn parse(it: impl IntoIterator<Item = String>) -> Self {
         let mut a = Args::default();
-        let mut it = it.into_iter();
+        let mut it = it.into_iter().peekable();
         while let Some(s) = it.next() {
             if s == "--" {
                 a.positionals.extend(it.by_ref());
             } else if let Some((k, v)) = s.split_once('=').filter(|(k, _)| k.starts_with("--")) {
                 a.opts.push((k.to_string(), Some(v.to_string())));
+            } else if s == "-m" {
+                a.opts.push(("--message".into(), it.next()));
             } else if VALUED.contains(&s.as_str()) {
-                let v = it.next();
+                let v = if it.peek().is_some_and(|next| !next.starts_with("--")) { it.next() } else { None };
                 a.opts.push((s, v));
             } else if s.starts_with("--") && s.len() > 2 {
                 a.opts.push((s, None));

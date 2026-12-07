@@ -7,15 +7,24 @@ use crate::diff::effects::{param_value_eq, same_keyframe};
 
 use super::{ConflictKind, Context, Triple, Uid, choose, equivalent, fields, merge_map, ordered, uid, value};
 
-pub(super) fn effects(ctx: &mut Context, target: Uid, sides: Triple<&[EffectInstance]>) -> Vec<EffectInstance> {
-    let mut result = ordered(sides, |e| uid(e.uid), |id, sides| ctx.entity(id, "effect", sides, |ctx, sides| effect(ctx, target, sides)));
+pub(super) fn effects(ctx: &mut Context, target: Uid, path: &[&str], sides: Triple<&[EffectInstance]>) -> Vec<EffectInstance> {
+    let mut result = ordered(
+        sides,
+        |e| uid(e.uid),
+        |id, sides| {
+            let selector = format!("#{id}");
+            let mut effect_path = path.to_vec();
+            effect_path.push(&selector);
+            ctx.at(Some(target), path, |ctx| ctx.entity(id, "effect", sides, |ctx, sides| effect(ctx, target, &effect_path, sides)))
+        },
+    );
     result.sort_by_key(|effect| !effect.def().is_some_and(|def| def.intrinsic));
     result
 }
 
-pub(super) fn effect(ctx: &mut Context, target: Uid, [b, o, t]: Triple<&EffectInstance>) -> EffectInstance {
+pub(super) fn effect(ctx: &mut Context, target: Uid, path: &[&str], [b, o, t]: Triple<&EffectInstance>) -> EffectInstance {
     let mut out = o.clone();
-    let scope = EffectScope { target, effect: uid(o.uid), name: &o.effect, mask: None };
+    let scope = EffectScope { target, path, effect: uid(o.uid), name: &o.effect, mask: None };
     let before = ctx.conflicts.len();
     macro_rules! effect_fields {
         ($($field:ident),+) => {$(
@@ -28,7 +37,11 @@ pub(super) fn effect(ctx: &mut Context, target: Uid, [b, o, t]: Triple<&EffectIn
     out.masks = ordered(
         [&b.masks, &o.masks, &t.masks],
         |m| uid(m.uid),
-        |id, sides| ctx.entity(id, "mask", sides, |ctx, sides| mask(ctx, EffectScope { mask: Some(id), ..scope }, sides)),
+        |id, sides| {
+            let mut masks = path.to_vec();
+            masks.push("masks");
+            ctx.at(Some(target), &masks, |ctx| ctx.entity(id, "mask", sides, |ctx, sides| mask(ctx, EffectScope { mask: Some(id), ..scope }, sides)))
+        },
     );
     if ctx.conflicts.len() == before && !equivalent(&out, o) {
         ctx.stats.auto_merged_effects += 1;
@@ -39,6 +52,7 @@ pub(super) fn effect(ctx: &mut Context, target: Uid, [b, o, t]: Triple<&EffectIn
 #[derive(Clone, Copy)]
 struct EffectScope<'a> {
     target: Uid,
+    path: &'a [&'a str],
     effect: Uid,
     name: &'a str,
     mask: Option<Uid>,
@@ -56,6 +70,7 @@ impl EffectScope<'_> {
     ) -> ConflictKind {
         ConflictKind::CompetingEffect {
             target_uid: self.target,
+            target: self.path.iter().map(|part| (*part).to_owned()).collect(),
             effect_uid: self.effect,
             effect_id: self.name.into(),
             param_id: param.map(str::to_owned),
@@ -167,30 +182,47 @@ fn param(ctx: &mut Context, scope: EffectScope<'_>, name: &str, sides: Triple<&P
 
 pub(super) fn marker(ctx: &mut Context, [b, o, t]: Triple<&Marker>) -> Marker {
     let mut out = o.clone();
-    fields!(ctx, uid(o.uid), out, [b,o,t]; name, comment, kind, color, url, author, custom_color, duration, start);
+    let owner = ctx.owner;
+    let mut path = ctx.target.clone();
+    if owner.is_some() {
+        path.push(format!("#{}", uid(o.uid)));
+    }
+    let parts = path.iter().map(String::as_str).collect::<Vec<_>>();
+    ctx.at(owner, &parts, |ctx| {
+        fields!(ctx, uid(o.uid), out, [b,o,t]; name, comment, kind, color, url, author, custom_color, duration, start);
+    });
     out
 }
 
-pub(super) fn markers(ctx: &mut Context, sides: Triple<&[Marker]>) -> Vec<Marker> {
-    let mut result = ordered(sides, |m| uid(m.uid), |id, sides| ctx.entity(id, "marker", sides, marker));
+pub(super) fn markers(ctx: &mut Context, owner: Uid, path: &[&str], sides: Triple<&[Marker]>) -> Vec<Marker> {
+    let mut result = ordered(sides, |m| uid(m.uid), |id, sides| ctx.at(Some(owner), path, |ctx| ctx.entity(id, "marker", sides, marker)));
     result.sort_by_key(|m| m.start);
     result
 }
 
-pub(super) fn mixer(ctx: &mut Context, id: Uid, [b, o, t]: Triple<&MixerStrip>) -> MixerStrip {
+pub(super) fn mixer(ctx: &mut Context, id: Uid, path: &[&str], [b, o, t]: Triple<&MixerStrip>) -> MixerStrip {
     let mut out = o.clone();
-    fields!(ctx, id, out, [b,o,t]; mode, output, record_arm, solo_safe, input_map);
+    ctx.at(None, path, |ctx| {
+        fields!(ctx, id, out, [b,o,t]; mode, output, record_arm, solo_safe, input_map);
+    });
     out.sends = ordered(
         [&b.sends, &o.sends, &t.sends],
         |send| send.target,
         |target, sides| {
-            ctx.entity(id, &format!("mixer send {}", target.0), sides, |ctx, [b, o, t]| {
-                let mut out = o.clone();
-                fields!(ctx, id, out, [b,o,t]; level_db, pan, pre_fader, muted);
-                out
+            let key = format!("@{}", target.0);
+            let mut send_path = path.to_vec();
+            send_path.extend(["sends", &key]);
+            ctx.at(Some(id), &send_path, |ctx| {
+                ctx.entity(id, "mixer send", sides, |ctx, [b, o, t]| {
+                    let mut out = o.clone();
+                    fields!(ctx, id, out, [b,o,t]; level_db, pan, pre_fader, muted);
+                    out
+                })
             })
         },
     );
-    out.lanes = params(ctx, EffectScope { target: id, effect: id, name: "mixer", mask: None }, [&b.lanes, &o.lanes, &t.lanes]);
+    let mut lanes = path.to_vec();
+    lanes.push("lanes");
+    out.lanes = params(ctx, EffectScope { target: id, path: &lanes, effect: id, name: "mixer", mask: None }, [&b.lanes, &o.lanes, &t.lanes]);
     out
 }

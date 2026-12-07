@@ -843,6 +843,7 @@ dependencies = [
  "filmcraft-render",
  "filmcraft-testkit",
  "filmcraft-time",
+ "filmcraft-vcs",
  "serde_json",
  "tempfile",
  "tokio",
@@ -3252,6 +3253,7 @@ dependencies = [
 name = "filmcraft-engine"
 version = "0.0.0"
 dependencies = [
+ "base64 0.23.1",
  "chrono",
  "craft-docpath",
  "craft-media",
@@ -3276,6 +3278,7 @@ dependencies = [
  "filmcraft-text",
  "filmcraft-time",
  "filmcraft-tts",
+ "filmcraft-vcs",
  "image",
  "log",
  "rayon",

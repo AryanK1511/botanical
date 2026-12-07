@@ -502,3 +502,47 @@ async fn failed_output_stops_the_reader() {
     let ended = tokio::time::timeout(std::time::Duration::from_secs(30), server).await;
     assert!(ended.is_ok(), "the server kept reading after its output failed");
 }
+
+#[tokio::test]
+async fn vcs_tools_render_a_diff_and_continue_a_conflicted_merge() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("history");
+    let mut client = Client::start(demo());
+    client.init().await;
+    let response = |reply: Value| {
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        serde_json::from_str::<Value>(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    let run = |id, params| json!({"id":id, "params":params});
+    response(client.call(1, "vcs_init", json!({"path":repo,"open":true})).await);
+    response(client.call(2, "vcs_branch", json!({"action":"create","name":"other","switch":true})).await);
+    response(client.call(3, "command_run", run("project.setNotes", json!({"text":"Theirs"}))).await);
+    response(client.call(4, "command_run", run("captions.add", json!({"text":"Added on other","seconds":1,"durationSeconds":1}))).await);
+    let their = response(client.call(5, "vcs_commit", json!({"message":"Theirs"})).await);
+    assert_eq!(their["author"]["kind"], "Agent");
+    response(client.call(6, "vcs_branch", json!({"action":"switch","name":"main"})).await);
+    response(client.call(7, "command_run", run("project.setNotes", json!({"text":"Ours"}))).await);
+    let our = response(client.call(8, "vcs_commit", json!({"message":"Ours"})).await);
+
+    let diff = client.call(9, "vcs_diff", json!({"to":"other","previews":true,"max_width":96})).await;
+    assert_eq!(diff["result"]["isError"], false, "{diff}");
+    let image = &diff["result"]["content"][1];
+    assert_eq!(image["mimeType"], "image/png");
+    let png = base64::engine::general_purpose::STANDARD.decode(image["data"].as_str().unwrap()).unwrap();
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let merging = response(client.call(10, "vcs_merge", json!({"source":"other"})).await);
+    assert_eq!(merging["status"], "conflicts");
+    let conflicts = response(client.call(11, "vcs_conflicts", json!({"only_open":true})).await);
+    assert_eq!(conflicts[0]["status"]["state"], "open");
+    assert_eq!(conflicts[0]["allowedStrategies"], json!(["current", "incoming", "working"]));
+    assert_eq!(conflicts[0]["resolutionChoices"][1]["label"], "Take other");
+    let resolved = response(client.call(12, "vcs_resolve", json!({"id":conflicts[0]["id"],"strategy":"incoming"})).await);
+    assert_eq!(resolved["resolutions"][0]["strategy"], "incoming");
+    let alias = response(client.call(15, "vcs_resolve", json!({"id":conflicts[0]["id"],"strategy":"theirs"})).await);
+    assert_eq!(alias["resolutions"][0]["strategy"], "incoming");
+    let finished = response(client.call(13, "vcs_merge", json!({"action":"continue"})).await);
+    let log = response(client.call(14, "vcs_log", json!({"limit":1})).await);
+    assert_eq!(finished["parents"], json!([our["id"], their["id"]]));
+    assert_eq!(log[0], finished);
+}

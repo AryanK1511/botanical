@@ -95,6 +95,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
     static SPECS: OnceLock<Vec<CommandSpec>> = OnceLock::new();
     SPECS.get_or_init(|| {
         let mut v = build();
+        v.extend(crate::vcs::commands());
         for c in &mut v {
             c.named = if SELECTION_ONLY.contains(&c.id) { NamedKeys::NONE } else { NamedKeys::from_doc(c.params) };
         }
@@ -5538,6 +5539,14 @@ fn library_available(s: &Session) -> std::result::Result<(), String> {
 }
 
 fn write_project(s: &mut Session, path: &str, adopt: bool) -> Result<Value> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(roots) = &s.automation_roots {
+        roots.write(path)?;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(result) = crate::vcs::save_target(s, path, adopt)? {
+        return Ok(result);
+    }
     let t0 = web_time::Instant::now();
     let project_path = std::path::Path::new(path);
     let expected = s.project_library.expected_at(path);
@@ -5584,6 +5593,10 @@ fn write_project(s: &mut Session, path: &str, adopt: bool) -> Result<Value> {
         if let Some(name) = new_name {
             name_project(std::sync::Arc::make_mut(&mut s.project), name);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            s.vcs = None;
+        }
         s.path = Some(path.to_string());
         if s.project_library.enabled() {
             s.project_library.track(path, Some(crate::project_library::fingerprint(&bytes)), managed);
@@ -5607,6 +5620,10 @@ fn schema_backup_path(path: &str, schema: u32) -> String {
 
 /// Make `proj` the session's project (fresh history, media pool and editor state).
 pub(crate) fn install_project(s: &mut Session, mut proj: filmcraft_project::Project, path: Option<String>, clean: bool) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        s.vcs = None;
+    }
     s.project_library.forget();
     // Stored paths become the files they name at load; what cannot be followed keeps its stored
     // path and the pool refuses it (#3067).
@@ -5643,7 +5660,19 @@ pub(crate) fn install_project(s: &mut Session, mut proj: filmcraft_project::Proj
 }
 
 fn open_project(s: &mut Session, path: &str) -> Result<Value> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(roots) = &s.automation_roots {
+        roots.read(path)?;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some((repo, worktree)) = crate::vcs::detect_document(std::path::Path::new(path))? {
+        return crate::vcs::open_worktree(s, repo, &worktree);
+    }
     let (loaded, bytes) = crate::project_import::read(&*s.services, path)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(roots) = &s.automation_roots {
+        roots.check_project(&loaded.project, std::path::Path::new(path))?;
+    }
     let (from, migrated) = (loaded.schema_version, loaded.migrated());
     crate::masks::discard_jobs(s);
     install_project(s, loaded.project, Some(path.to_string()), true);

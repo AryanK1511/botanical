@@ -77,6 +77,17 @@ impl ExportPresetLibrary {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_scoped_dir(&mut self, dir: &Path, roots: &crate::vcs::AutomationRoots) -> crate::Result<()> {
+        let dir = roots.read(dir)?;
+        roots.write(&dir)?;
+        let library = dir.join(LIBRARY_FILE);
+        roots.read(&library)?;
+        roots.write(&library)?;
+        self.set_dir(&dir);
+        Ok(())
+    }
+
     pub fn dir(&self) -> Option<&Path> {
         self.dir.as_deref()
     }

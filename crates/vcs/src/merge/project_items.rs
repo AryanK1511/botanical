@@ -15,10 +15,14 @@ pub(super) fn merge(ctx: &mut Context, sides: Triple<&Project>, diffs: &[Project
     let [b, o, t] = sides;
     let root = uid(o.root.uid);
     let mut out = o.clone();
-    fields!(ctx, root, out, [b,o,t]; name, notes);
+    ctx.at(None, &["$project"], |ctx| {
+        fields!(ctx, root, out, [b,o,t]; name, notes);
+    });
     let [bs, os, ts] = [&b.settings, &o.settings, &t.settings];
-    fields!(ctx, root, out.settings, [bs,os,ts]; renderer, video_display, audio_display_samples, default_still_duration,
+    ctx.at(None, &["$project", "settings"], |ctx| {
+        fields!(ctx, root, out.settings, [bs,os,ts]; renderer, video_display, audio_display_samples, default_still_duration,
         default_transition_duration_frames, default_audio_transition_duration, ingest, title_safe, action_safe, capture_format, scratch);
+    });
     out.custom_colors = ordered(
         [&b.custom_colors, &o.custom_colors, &t.custom_colors],
         |c| *c,
@@ -27,21 +31,36 @@ pub(super) fn merge(ctx: &mut Context, sides: Triple<&Project>, diffs: &[Project
         },
     );
     out.custom_color_names = merge_map([&b.custom_color_names, &o.custom_color_names, &t.custom_color_names], |key, sides| {
-        ctx.entity(root, &format!("custom color {key:?}"), sides, |ctx, sides| ctx.field(root, &format!("custom color {key:?}"), sides))
+        let key = value(key);
+        let key = key.as_str()?;
+        ctx.at(Some(root), &["$project", "custom_color_names", key], |ctx| {
+            ctx.entity(root, "custom color name", sides, |ctx, sides| ctx.field(root, "custom color name", sides))
+        })
     });
-    out.luts = ordered([&b.luts, &o.luts, &t.luts], |l| l.id.clone(), |id, sides| ctx.entity(root, &id, sides, |ctx, sides| ctx.field(root, &id, sides)));
+    out.luts = ordered(
+        [&b.luts, &o.luts, &t.luts],
+        |l| l.id.clone(),
+        |id, sides| {
+            let key = format!("@{id}");
+            ctx.at(Some(root), &["$project", "luts", &key], |ctx| ctx.entity(root, "LUT", sides, |ctx, sides| ctx.field(root, "LUT", sides)))
+        },
+    );
     out.search_bins = ordered(
         [&b.search_bins, &o.search_bins, &t.search_bins],
         |bin| uid(bin.uid),
         |id, sides| {
-            ctx.entity(id, "search bin", sides, |ctx, [b, o, t]| {
-                let mut out = o.clone();
-                fields!(ctx,id,out,[b,o,t]; name, query);
-                out
+            ctx.at(None, &["$project", "search_bins"], |ctx| {
+                ctx.entity(id, "search bin", sides, |ctx, [b, o, t]| {
+                    let mut out = o.clone();
+                    ctx.at(None, &[], |ctx| {
+                        fields!(ctx,id,out,[b,o,t]; name, query);
+                    });
+                    out
+                })
             })
         },
     );
-    out.items = merge_map([&b.items, &o.items, &t.items], |_, sides| {
+    out.items = merge_map([&b.items, &o.items, &t.items], |key, sides| {
         let id = uid(sides[1].or(sides[2]).or(sides[0])?.uid);
         if let [Some(b), Some(o), Some(t)] = sides
             && [&b.kind, &o.kind, &t.kind].iter().all(|kind| matches!(kind, ItemKind::Sequence(_)))
@@ -49,25 +68,31 @@ pub(super) fn merge(ctx: &mut Context, sides: Triple<&Project>, diffs: &[Project
         {
             Some(item(ctx, id, [b, o, t], diffs))
         } else {
-            ctx.entity(id, "project item", sides, |ctx, sides| item(ctx, id, sides, diffs))
+            ctx.at(None, &["$project", "items", &key.0.to_string()], |ctx| {
+                ctx.entity(id, "project item", sides, |ctx, sides| ctx.at(None, &[], |ctx| item(ctx, id, sides, diffs)))
+            })
         }
     });
     restore_references(ctx, sides, &mut out)?;
-    out.transcripts = merge_map([&b.transcripts, &o.transcripts, &t.transcripts], |id, sides| {
-        let id = uid(out.item(*id)?.uid);
-        ctx.entity(id, "transcript", sides, |ctx, sides| ctx.field(id, "transcript", sides))
+    out.transcripts = merge_map([&b.transcripts, &o.transcripts, &t.transcripts], |key, sides| {
+        let id = uid(out.item(*key)?.uid);
+        ctx.at(None, &["$project", "transcripts", &key.0.to_string()], |ctx| {
+            ctx.entity(id, "transcript", sides, |ctx, sides| ctx.field(id, "transcript", sides))
+        })
     });
-    out.narrations = merge_map([&b.narrations, &o.narrations, &t.narrations], |id, sides| {
-        let id = uid(out.item(*id)?.uid);
-        ctx.entity(id, "narration", sides, |ctx, sides| ctx.field(id, "narration", sides))
+    out.narrations = merge_map([&b.narrations, &o.narrations, &t.narrations], |key, sides| {
+        let id = uid(out.item(*key)?.uid);
+        ctx.at(None, &["$project", "narrations", &key.0.to_string()], |ctx| ctx.entity(id, "narration", sides, |ctx, sides| ctx.field(id, "narration", sides)))
     });
-    out.source_graphics = merge_map([&b.source_graphics, &o.source_graphics, &t.source_graphics], |id, sides| {
-        let id = uid(out.item(*id)?.uid);
-        ctx.entity(id, "source graphic", sides, |ctx, [b, o, t]| {
-            let mut out = o.clone();
-            fields!(ctx,id,out,[b,o,t]; meta);
-            out.layers = effects::effects(ctx, id, [&b.layers, &o.layers, &t.layers]);
-            out
+    out.source_graphics = merge_map([&b.source_graphics, &o.source_graphics, &t.source_graphics], |key, sides| {
+        let id = uid(out.item(*key)?.uid);
+        ctx.at(None, &["$project", "source_graphics", &key.0.to_string()], |ctx| {
+            ctx.entity(id, "source graphic", sides, |ctx, [b, o, t]| {
+                let mut out = o.clone();
+                fields!(ctx,id,out,[b,o,t]; meta);
+                out.layers = effects::effects(ctx, id, &["$project", "source_graphics", &key.0.to_string(), "layers"], [&b.layers, &o.layers, &t.layers]);
+                out
+            })
         })
     });
     // If an item was kept for a reference, retain its associated data from the surviving side.
@@ -92,7 +117,9 @@ pub(super) fn merge(ctx: &mut Context, sides: Triple<&Project>, diffs: &[Project
 fn item(ctx: &mut Context, id: Uid, [b, o, t]: Triple<&ProjectItem>, diffs: &[ProjectDiff; 2]) -> ProjectItem {
     let mut out = o.clone();
     fields!(ctx,id,out,[b,o,t]; name,label,custom_label_color,created,split);
-    out.metadata = merge_map([&b.metadata, &o.metadata, &t.metadata], |name, sides| ctx.entity(id, name, sides, |ctx, sides| ctx.field(id, name, sides)));
+    out.metadata = merge_map([&b.metadata, &o.metadata, &t.metadata], |name, sides| {
+        ctx.at(Some(id), &["metadata", name], |ctx| ctx.entity(id, "metadata", sides, |ctx, sides| ctx.field(id, "metadata", sides)))
+    });
     out.kind = match [&b.kind, &o.kind, &t.kind] {
         [ItemKind::Sequence(b), ItemKind::Sequence(o), ItemKind::Sequence(t)] => {
             let diffs = diffs.each_ref().map(|d| d.sequence_diffs.iter().find(|d| d.sequence_uid == id));
@@ -100,8 +127,10 @@ fn item(ctx: &mut Context, id: Uid, [b, o, t]: Triple<&ProjectItem>, diffs: &[Pr
         }
         [ItemKind::Media(b), ItemKind::Media(o), ItemKind::Media(t)] => {
             let mut out = o.clone();
-            fields!(ctx,id,out,[b,o,t]; media, info, interpret, mark_in, mark_out, offline, proxy, identity);
-            out.markers = effects::markers(ctx, [&b.markers, &o.markers, &t.markers]);
+            ctx.at(None, &["kind", "Media"], |ctx| {
+                fields!(ctx,id,out,[b,o,t]; media, info, interpret, mark_in, mark_out, offline, proxy, identity);
+            });
+            out.markers = effects::markers(ctx, id, &["kind", "Media", "markers"], [&b.markers, &o.markers, &t.markers]);
             ItemKind::Media(out)
         }
         kinds => ctx.pick(id, "item kind", kinds, |[b, o, t]| ConflictKind::CompetingProjectItem {
@@ -193,7 +222,15 @@ fn merge_bins(ctx: &mut Context, sides: Triple<&Project>, items: &BTreeMap<ItemI
                     target,
                     "bin cycle",
                     "The merged bin moves create a cycle",
-                    ConflictKind::CompetingField { entity_uid: target, field: "parent".into(), base: None, ours: value(root), theirs: value(l.parent) },
+                    ConflictKind::CompetingField {
+                        entity_uid: target,
+                        owner_uid: None,
+                        target: Vec::new(),
+                        field: "parent".into(),
+                        base: None,
+                        ours: value(root),
+                        theirs: value(l.parent),
+                    },
                 );
             }
             l.parent = root;
@@ -241,7 +278,7 @@ fn merge_bins(ctx: &mut Context, sides: Triple<&Project>, items: &BTreeMap<ItemI
     result
 }
 
-fn references(item: &ProjectItem) -> Vec<ItemId> {
+pub(super) fn references(item: &ProjectItem) -> Vec<ItemId> {
     match &item.kind {
         ItemKind::Subclip { parent, .. } => vec![*parent],
         ItemKind::Script(script) => script.slates.iter().flat_map(|s| &s.takes).filter_map(|t| t.source).collect(),
@@ -261,7 +298,16 @@ fn restore_references(ctx: &mut Context, [b, o, t]: Triple<&Project>, out: &mut 
     for conflict in &ctx.conflicts {
         match &conflict.kind {
             ConflictKind::TrackOverlap { held_theirs_clips, .. } => todo.extend(held_theirs_clips.iter().map(|held| held.clip.item)),
-            ConflictKind::CompetingSplit { theirs_pieces, .. } => todo.extend(theirs_pieces.iter().map(|held| held.clip.item)),
+            ConflictKind::CompetingSplit { ours_pieces, theirs_pieces, .. } => {
+                todo.extend(ours_pieces.iter().chain(theirs_pieces).map(|held| held.clip.item));
+            }
+            ConflictKind::CompetingTrim { split: Some(split), .. } => {
+                todo.extend(split.pieces.iter().chain(std::iter::once(split.unsplit.as_ref())).map(|held| held.clip.item));
+            }
+            ConflictKind::EditVsDelete { entity_kind, surviving_payload: ConflictPayload::Value(pieces), .. } if entity_kind == "split clip" => {
+                let pieces: Vec<super::HeldClip> = serde_json::from_value(pieces.clone()).map_err(|error| invalid(error.to_string()))?;
+                todo.extend(pieces.iter().map(|held| held.clip.item));
+            }
             ConflictKind::EditVsDelete { surviving_payload: ConflictPayload::Clip(clip), .. } => todo.push(clip.item),
             _ => {}
         }
@@ -281,6 +327,8 @@ fn restore_references(ctx: &mut Context, [b, o, t]: Triple<&Project>, out: &mut 
             ConflictKind::EditVsDelete {
                 entity_uid: uid,
                 entity_kind: "referenced project item".into(),
+                target: Vec::new(),
+                owner_uid: ctx.owner,
                 edited_side: if o.item(id).is_some() { Side::Ours } else { Side::Theirs },
                 base: b.item(id).map(|item| ConflictPayload::Value(value(item))),
                 surviving_payload: ConflictPayload::Value(value(item)),

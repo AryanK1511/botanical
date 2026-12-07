@@ -78,7 +78,7 @@ fn checkpoint_survives_process_exit_at_every_publication_boundary() {
                 reopened.gc().unwrap();
                 reopened.commit("main", CommitOptions::default()).unwrap();
             }
-            assert!(reopened.verify().is_ok());
+            reopened.verify().unwrap_or_else(|error| panic!("{stage:?}, detached={detached}: {error}"));
         }
     }
 }
@@ -121,4 +121,111 @@ fn reusing_branch_names_finishes_interrupted_renames_first() {
         assert_eq!(repo.worktree_status("main").unwrap().head, WorktreeHead::Attached { branch: attached.into() });
         assert!(repo.verify().is_ok());
     }
+}
+
+fn commit_named(repo: &Repository, worktree: &str, name: &str) -> crate::Commit {
+    let (mut project, expected_revision, _) = repo.load_working(worktree).unwrap();
+    project.name = name.into();
+    repo.save_working(worktree, &project, SaveOptions { expected_revision }).unwrap();
+    repo.commit(worktree, CommitOptions { message: name.into(), ..Default::default() }).unwrap()
+}
+
+#[test]
+fn merge_operations_recover_project_conflicts_and_refs_together() {
+    use crate::{MergeOptions, MergeSource, ResolutionStrategy, ResolveOptions};
+    use CommitStage::*;
+
+    for (operation, stages) in [
+        ("enter", &[SnapshotWritten, MergeStaged, ProjectStaged, UpdatePrepared, ProjectPublished, MergePublished, MetadataPublished][..]),
+        ("resolve", &[MergeStaged, ProjectStaged, UpdatePrepared, ProjectPublished, MergePublished, MetadataPublished]),
+        ("finish", &[ArtifactsWritten, SnapshotWritten, CommitWritten, UpdatePrepared, RefPublished, MergePublished, MetadataPublished]),
+        ("abort", &[ProjectStaged, UpdatePrepared, ProjectPublished, MergePublished, MetadataPublished]),
+    ] {
+        for &stage in stages {
+            let temp = tempfile::tempdir().unwrap();
+            let (repo, root) = Repository::init(temp.path().join("history"), &filmcraft_project::Project::new("Initial"), InitOptions::default()).unwrap();
+            repo.create_branch("other", root.id).unwrap();
+            repo.create_worktree("other", WorktreeHead::Attached { branch: "other".into() }).unwrap();
+            let ours = commit_named(&repo, "main", "Ours");
+            let theirs = commit_named(&repo, "other", "Theirs");
+            if operation != "enter" {
+                repo.merge_into_worktree("main", MergeSource::Branch("other".into()), MergeOptions::default()).unwrap();
+            }
+            if matches!(operation, "finish" | "abort") {
+                repo.resolve_all_conflicts("main", ResolutionStrategy::Theirs, ResolveOptions::default()).unwrap();
+            }
+            let exit = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "worktree::crash_tests::merge_crash_child"])
+                .env("BOTANICAL_VCS_CRASH_REPO", &repo.root)
+                .env("BOTANICAL_VCS_CRASH_OPERATION", operation)
+                .env("BOTANICAL_VCS_CRASH_STAGE", format!("{stage:?}"))
+                .output()
+                .unwrap();
+            assert_eq!(exit.status.code(), Some(73), "{operation} {stage:?}: {}", String::from_utf8_lossy(&exit.stdout));
+            let reopened = Repository::open(&repo.root).unwrap();
+            assert!(reopened.verify().is_ok(), "{operation} {stage:?}: {:?}", reopened.verify());
+            let (project, _, _) = reopened.load_working("main").unwrap();
+            let state = reopened.merge_state("main").unwrap();
+            let after_journal = matches!(stage, UpdatePrepared | ProjectPublished | MergePublished | MetadataPublished);
+            let after_ref = matches!(stage, RefPublished | MergePublished | MetadataPublished);
+            let head = reopened.resolve_ref("HEAD", None).unwrap();
+            match operation {
+                "enter" => {
+                    assert_eq!(head, ours.id);
+                    assert_eq!(state.is_some(), after_journal);
+                    assert_eq!(project.name, "Ours");
+                }
+                "resolve" => {
+                    assert_eq!(head, ours.id);
+                    assert_eq!(state.unwrap().summary().open_conflicts == 0, after_journal);
+                    assert_eq!(project.name, if after_journal { "Theirs" } else { "Ours" });
+                }
+                "finish" => {
+                    assert_eq!(state.is_none(), after_ref);
+                    assert_eq!(project.name, "Theirs");
+                    if after_ref {
+                        assert_eq!(reopened.load_commit(head).unwrap().payload.parents, [ours.id, theirs.id]);
+                    } else {
+                        assert_eq!(head, ours.id);
+                    }
+                }
+                "abort" => {
+                    assert_eq!(head, ours.id);
+                    assert_eq!(state.is_none(), after_journal);
+                    assert_eq!(project.name, if after_journal { "Ours" } else { "Theirs" });
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+}
+
+#[test]
+fn merge_crash_child() {
+    use crate::{MergeOptions, MergeSource, ResolutionStrategy, ResolveOptions};
+    let Some(root) = std::env::var_os("BOTANICAL_VCS_CRASH_REPO") else { return };
+    let operation = std::env::var("BOTANICAL_VCS_CRASH_OPERATION").unwrap();
+    let requested = std::env::var("BOTANICAL_VCS_CRASH_STAGE").unwrap();
+    let repo = Repository::open(root).unwrap();
+    let mut observe = |stage: CommitStage| {
+        if format!("{stage:?}") == requested {
+            std::process::exit(73);
+        }
+    };
+    match operation.as_str() {
+        "enter" => {
+            repo.merge_observed("main", MergeSource::Branch("other".into()), MergeOptions::default(), &mut observe).unwrap();
+        }
+        "resolve" => {
+            repo.resolve_observed("main", None, ResolutionStrategy::Theirs, ResolveOptions::default(), &mut observe).unwrap();
+        }
+        "finish" => {
+            repo.commit_observed("main", CommitOptions::default(), &mut observe).unwrap();
+        }
+        "abort" => {
+            repo.abort_observed("main", &mut observe).unwrap();
+        }
+        _ => unreachable!(),
+    }
+    panic!("{operation} did not reach {requested}");
 }

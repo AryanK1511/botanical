@@ -143,7 +143,8 @@ pub struct ExportOptions {
     pub copy_artifacts: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WorktreeStatus {
     pub id: String,
     pub head: WorktreeHead,
@@ -152,6 +153,7 @@ pub struct WorktreeStatus {
     pub head_moved_since_base: bool,
     pub working_revision: RevisionId,
     pub dirty: bool,
+    pub merge: Option<MergeStatusSummary>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,7 +163,8 @@ pub struct BranchInfo {
     pub checked_out_in: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct VerifyReport {
     pub commits_checked: usize,
     pub snapshots_checked: usize,
@@ -169,10 +172,59 @@ pub struct VerifyReport {
     pub worktrees_checked: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GcReport {
     pub removed_commits: usize,
     pub removed_snapshots: usize,
     pub removed_artifacts: usize,
     pub reclaimed_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MergeState {
+    pub format: String,
+    pub version: u32,
+    pub base: CommitId,
+    pub ours: CommitId,
+    pub theirs: CommitId,
+    pub source_label: String,
+    pub message: String,
+    pub author: Author,
+    pub initial_snapshot: SnapshotId,
+    pub conflicts: Vec<crate::TrackedConflict>,
+    pub stats: crate::MergeStats,
+    pub warnings: Vec<crate::MergeWarning>,
+    pub started_at: DateTime<Utc>,
+}
+
+impl MergeState {
+    pub fn summary(&self) -> MergeStatusSummary {
+        let open_conflicts = self.conflicts.iter().filter(|entry| entry.status == crate::ConflictStatus::Open).count();
+        MergeStatusSummary {
+            theirs: self.theirs,
+            source_label: self.source_label.clone(),
+            total_conflicts: self.conflicts.len(),
+            open_conflicts,
+            resolved_conflicts: self.conflicts.len() - open_conflicts,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeStatusSummary {
+    pub theirs: CommitId,
+    pub source_label: String,
+    pub total_conflicts: usize,
+    pub open_conflicts: usize,
+    pub resolved_conflicts: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FinishMergeOptions {
+    pub message: Option<String>,
+    pub author: Option<Author>,
+    pub expected_revision: Option<RevisionId>,
 }

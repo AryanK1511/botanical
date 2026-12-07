@@ -68,6 +68,8 @@ pub(super) fn clips(
                 ConflictKind::EditVsDelete {
                     entity_uid: id,
                     entity_kind: "split clip".into(),
+                    target: Vec::new(),
+                    owner_uid: ctx.owner,
                     edited_side: if side == 1 { Side::Ours } else { Side::Theirs },
                     base: Some(ConflictPayload::Clip(Box::new(base.value.clone()))),
                     surviving_payload: ConflictPayload::Value(value(pieces.iter().map(|piece| piece.held()).collect::<Vec<_>>())),
@@ -86,7 +88,11 @@ pub(super) fn clips(
             let e = ClipTimingSnapshot::from(&edit.value);
             let local_start = staged.timeline.local(3 - side, id, e.start);
             if same_rate(&base.value, &edit.value) && edit.track == base.track && (local_start != b.start || e.duration != b.duration) {
-                let split = SplitTimingConflict { side: if side == 1 { Side::Ours } else { Side::Theirs }, pieces: pieces.iter().map(|p| p.held()).collect() };
+                let split = SplitTimingConflict {
+                    side: if side == 1 { Side::Ours } else { Side::Theirs },
+                    pieces: pieces.iter().map(|p| p.held()).collect(),
+                    unsplit: Box::new(edit.held()),
+                };
                 let exemplar = if local_start == b.start { pieces.last() } else { pieces.first() };
                 let timing = exemplar.map_or(b, |piece| ClipTimingSnapshot::from(&piece.value));
                 let [ours, theirs] = if side == 1 { [timing, e] } else { [e, timing] };
@@ -486,6 +492,14 @@ fn caption_lineage_conflict(ctx: &mut Context, id: Uid, b: &[&On<Caption>], o: &
         id,
         "caption split",
         "Caption split or join edits compete",
-        ConflictKind::CompetingField { entity_uid: id, field: "caption split".into(), base: Some(value(b)), ours: value(o), theirs: value(t) },
+        ConflictKind::CompetingField {
+            entity_uid: id,
+            owner_uid: None,
+            target: Vec::new(),
+            field: "caption split".into(),
+            base: Some(value(b)),
+            ours: value(o),
+            theirs: value(t),
+        },
     );
 }

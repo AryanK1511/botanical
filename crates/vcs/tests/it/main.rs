@@ -1,6 +1,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 mod artifacts_and_gc;
+mod conflict_resolution;
 mod diff_engine;
 mod diff_previews;
 mod history_and_branches;

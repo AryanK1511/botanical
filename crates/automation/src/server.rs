@@ -14,6 +14,9 @@ use serde_json::{Value, json};
 
 use crate::{AutomationError, BridgeClient, png_rgba};
 
+mod vcs;
+use vcs::{BranchParams, CommitParams, ConflictsParams, DiffParams, InitParams, LogParams, MergeParams, ResolveParams, TargetParams, WorktreeParams};
+
 pub enum Backend {
     Headless(Arc<Mutex<Session>>),
     Bridge(Arc<BridgeClient>),
@@ -39,6 +42,7 @@ pub struct FilmcraftMcp {
     /// calls (which MCP clients may send in parallel) take turns instead of seeing each other's frame.
     render_lock: Arc<tokio::sync::Mutex<()>>,
     tool_router: ToolRouter<Self>,
+    roots: Option<filmcraft_engine::vcs::AutomationRoots>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -200,10 +204,23 @@ fn wrap(r: Result<Value, AutomationError>) -> Result<CallToolResult, McpError> {
 
 impl FilmcraftMcp {
     pub fn headless(session: Session) -> Self {
-        Self { backend: Arc::new(Backend::Headless(Arc::new(Mutex::new(session)))), render_lock: Arc::default(), tool_router: Self::tool_router() }
+        Self { backend: Arc::new(Backend::Headless(Arc::new(Mutex::new(session)))), render_lock: Arc::default(), tool_router: Self::tool_router(), roots: None }
     }
     pub fn bridge(addr: &str) -> Result<Self, AutomationError> {
-        Ok(Self { backend: Arc::new(Backend::Bridge(Arc::new(BridgeClient::new(addr)?))), render_lock: Arc::default(), tool_router: Self::tool_router() })
+        Ok(Self {
+            backend: Arc::new(Backend::Bridge(Arc::new(BridgeClient::new(addr)?))),
+            render_lock: Arc::default(),
+            tool_router: Self::tool_router(),
+            roots: None,
+        })
+    }
+
+    pub fn with_roots(mut self, roots: filmcraft_engine::vcs::AutomationRoots) -> Self {
+        if let Backend::Headless(session) = &*self.backend {
+            session.lock().unwrap_or_else(PoisonError::into_inner).set_automation_roots(roots.clone());
+        }
+        self.roots = Some(roots);
+        self
     }
 
     pub async fn serve_stdio(self) -> Result<(), AutomationError> {
@@ -232,9 +249,20 @@ impl FilmcraftMcp {
     }
 
     /// Run an engine command on whichever backend.
-    pub async fn run(&self, id: &str, params: Value) -> Result<Value, AutomationError> {
+    pub async fn run(&self, id: &str, mut params: Value) -> Result<Value, AutomationError> {
         if projects_command(id) {
             return Err(AutomationError::Other("Projects library commands require direct desktop control.".into()));
+        }
+        if let Some(map) = params.as_object_mut() {
+            map.remove("_automationRoots");
+            if matches!(&*self.backend, Backend::Bridge(_))
+                && let Some(roots) = &self.roots
+            {
+                map.insert("_automationRoots".into(), json!(roots));
+            }
+            if matches!(id, "vcs.init" | "vcs.commit" | "vcs.merge") && map.get("authorKind").is_none_or(Value::is_null) {
+                map.insert("authorKind".into(), json!("agent"));
+            }
         }
         let mut result = match &*self.backend {
             Backend::Headless(s) => {
@@ -291,6 +319,18 @@ impl FilmcraftMcp {
         {
             return Ok(fail("Projects library commands require direct desktop control."));
         }
+        if self.roots.is_some() && method == "engine.execute" {
+            let Some(id) = params["command"].as_str() else {
+                return Ok(fail("Missing engine command ID."));
+            };
+            return wrap(self.run(id, params.get("params").cloned().unwrap_or_else(|| json!({}))).await);
+        }
+        if let Some(roots) = &self.roots
+            && let Some(path) = params["path"].as_str()
+            && let Err(error) = roots.write(path)
+        {
+            return Ok(fail(error));
+        }
         match self.bridge_client() {
             Some(b) => wrap(b.call(method, params).await),
             None => Ok(fail(
@@ -306,6 +346,96 @@ fn projects_command(id: &str) -> bool {
 
 #[tool_router]
 impl FilmcraftMcp {
+    #[tool(
+        title = "Initialize repository",
+        description = "Create a repository from a project or the current timeline.",
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+    )]
+    async fn vcs_init(&self, Parameters(p): Parameters<InitParams>) -> Result<CallToolResult, McpError> {
+        self.vcs_command("vcs.init", p).await
+    }
+
+    #[tool(
+        title = "Worktree status",
+        description = "Inspect working edits, HEAD and merge progress.",
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+    )]
+    async fn vcs_status(&self, Parameters(p): Parameters<TargetParams>) -> Result<CallToolResult, McpError> {
+        self.vcs_command("vcs.status", p).await
+    }
+
+    #[tool(
+        title = "Create checkpoint",
+        description = "Checkpoint the saved or unsaved working timeline.",
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+    )]
+    async fn vcs_commit(&self, Parameters(p): Parameters<CommitParams>) -> Result<CallToolResult, McpError> {
+        self.vcs_command("vcs.commit", p).await
+    }
+
+    #[tool(
+        title = "Checkpoint history",
+        description = "List checkpoints and their parents.",
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+    )]
+    async fn vcs_log(&self, Parameters(p): Parameters<LogParams>) -> Result<CallToolResult, McpError> {
+        self.vcs_command("vcs.log", p).await
+    }
+
+    #[tool(
+        title = "Manage branches",
+        description = "List, create, delete, rename or switch branches.",
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
+    )]
+    async fn vcs_branch(&self, Parameters(p): Parameters<BranchParams>) -> Result<CallToolResult, McpError> {
+        self.vcs_branch_action(p).await
+    }
+
+    #[tool(
+        title = "Manage worktrees",
+        description = "List, add, remove or switch worktrees.",
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
+    )]
+    async fn vcs_worktree(&self, Parameters(p): Parameters<WorktreeParams>) -> Result<CallToolResult, McpError> {
+        self.vcs_worktree_action(p).await
+    }
+
+    #[tool(
+        title = "Compare checkpoints",
+        description = "Compare checkpoints or live edits, with optional PNG previews.",
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+    )]
+    async fn vcs_diff(&self, Parameters(p): Parameters<DiffParams>) -> Result<CallToolResult, McpError> {
+        self.vcs_diff_action(p).await
+    }
+
+    #[tool(
+        title = "Merge checkpoints",
+        description = "Start, continue or abort a merge. Conflicts leave a playable working timeline.",
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
+    )]
+    async fn vcs_merge(&self, Parameters(p): Parameters<MergeParams>) -> Result<CallToolResult, McpError> {
+        self.vcs_merge_action(p).await
+    }
+
+    #[tool(
+        title = "List merge conflicts",
+        description = "List conflicts, their details and allowed resolution strategies.",
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
+    )]
+    async fn vcs_conflicts(&self, Parameters(p): Parameters<ConflictsParams>) -> Result<CallToolResult, McpError> {
+        self.vcs_command("vcs.conflicts", p).await
+    }
+
+    #[tool(
+        title = "Resolve merge conflict",
+        description = "Choose current, incoming, both, or working to accept the edited timeline.",
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
+    )]
+    async fn vcs_resolve(&self, Parameters(p): Parameters<ResolveParams>) -> Result<CallToolResult, McpError> {
+        self.vcs_command("vcs.resolve", p).await
+    }
+
     #[tool(
         title = "List commands",
         description = "List every command (id, label, menu path, shortcut, parameter doc, enabled now). Menus, shortcuts, panels and timeline gestures all map to these ids.",
@@ -561,7 +691,14 @@ impl FilmcraftMcp {
         // The desktop bridge needs a pathname, so use a freshly-created,
         // owner-only directory rather than exposing image bytes at a
         // predictable shared-temp filename.
-        let dir = match tempfile::tempdir() {
+        let dir = match &self.roots {
+            Some(roots) => match roots.shared_root() {
+                Some(dir) => tempfile::tempdir_in(dir),
+                None => return Ok(fail("A bridge screenshot needs a folder inside both automation roots.")),
+            },
+            None => tempfile::tempdir(),
+        };
+        let dir = match dir {
             Ok(dir) => dir,
             Err(e) => return Ok(fail(format!("screenshot: {e}"))),
         };
@@ -597,7 +734,7 @@ impl FilmcraftMcp {
     }
 }
 
-const INSTRUCTIONS: &str = "Botanical video editor. Every edit is an engine command: `command_list` to discover ids/params, `command_run` to execute (undoable; `command_batch` runs several). `doc_inspect` (or `project_inspect`/`sequence_inspect`) returns ids you can pass to commands; `render_preview` shows the result. In bridge mode the `ui_*` tools drive the live app: `ui_elements` lists clickable ids, `ui_click`/`ui_drag`/`ui_key` operate it, `ui_screenshot` shows it. Time is in ticks: 254016000000 per second (commands also accept `seconds`, `frame` or `timecode`).";
+const INSTRUCTIONS: &str = "Botanical video editor. Every edit is an engine command: `command_list` to discover ids/params, `command_run` to execute (undoable; `command_batch` runs several). `doc_inspect` (or `project_inspect`/`sequence_inspect`) returns ids you can pass to commands; `render_preview` shows the result. In bridge mode the `ui_*` tools drive the live app: `ui_elements` lists clickable ids, `ui_click`/`ui_drag`/`ui_key` operate it, `ui_screenshot` shows it. Use vcs_status, vcs_diff, vcs_merge, vcs_conflicts and vcs_resolve to inspect and resolve checkpoints in a worktree. Time is in ticks: 254016000000 per second (commands also accept `seconds`, `frame` or `timecode`).";
 
 /// Resources: the project (as `doc_inspect`) and the command catalog (as `command_list`).
 const DOCUMENT_URI: &str = "filmcraft://document";

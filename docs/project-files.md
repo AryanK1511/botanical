@@ -626,3 +626,32 @@ Markers may store an optional `url` independently of their name and notes. Older
 load with an empty URL. Schema v17 prevents older builds from silently dropping links
 on save. Changing marker type retains the address. Project loading never opens it; the
 Edit Marker dialog offers explicit HTTP(S) browser opening for Web Link markers.
+
+## Checkpoint worktrees and playable conflicts
+
+A Botanical checkpoint repository stores each editable copy in
+`worktrees/<id>/project.botproj`. Open the repository directory for the main copy, or open
+one of these project files to work in that copy. Saving writes through the repository and
+checks the revision you opened. If another editor saved first, reopen the worktree or use
+Save As to preserve your unsaved changes in a standalone project.
+
+A merge with conflicts saves a playable combination of the two timelines and records its
+unresolved decisions in `worktrees/<id>/merge.json`. You can play, render or edit the working
+project while deciding what to keep. The two source checkpoints and the initial combined
+project stay reachable during garbage collection. An interrupted filesystem update is
+replayed when the worktree next opens.
+
+Each conflict has a short ID and a list of available strategies.
+
+- **Current** keeps the version from the worktree you’re merging into.
+- **Incoming** takes the version from the branch or checkpoint you’re merging in. If placing it would overlap an unrelated clip or
+  caption, Botanical reports the blocker and leaves the working project unchanged.
+- **Both** keeps the current branch's version and places a copy of the incoming clips or captions
+  on parallel tracks. Linked video and audio travel together when the conflict contains both.
+- **Working** accepts the timeline as edited. Make any moves or replacements first, then mark the
+  conflict resolved.
+
+You can change a resolution before finishing. `merge --continue` creates a checkpoint with
+both branch tips as parents after every conflict has been resolved. `merge --abort` restores
+the original project and removes the merge state. The
+[agent and CLI reference](agents.md#checkpoints-and-worktrees) shows the full workflow.
