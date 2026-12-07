@@ -138,6 +138,7 @@ fn project_with_push_transition(width: u32, height: u32) -> (Arc<filmcraft_proje
     q.video_tracks[0].items.extend([a, b]);
     q.video_tracks[0].transitions.push(filmcraft_project::Transition {
         id: filmcraft_project::TransitionId(1),
+        uid: None,
         effect: filmcraft_project::find_effect("push").unwrap().instance(),
         start: rate.tick_of(2),
         duration: rate.tick_of(4),

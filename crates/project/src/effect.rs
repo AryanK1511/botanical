@@ -11,6 +11,7 @@ use filmcraft_geom::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::keyframe::{Param, ParamValue};
+use crate::uid::EntityUid;
 
 mod audio;
 use crate::mask::Mask;
@@ -90,6 +91,7 @@ impl EffectDef {
     }
     pub fn instance(&self) -> EffectInstance {
         EffectInstance {
+            uid: Some(EntityUid::fresh()),
             effect: self.id.to_string(),
             enabled: true,
             params: self.params.iter().map(|p| (p.id.to_string(), Param::new(p.default.clone()))).collect(),
@@ -103,6 +105,8 @@ impl EffectDef {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EffectInstance {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<EntityUid>,
     pub effect: String,
     pub enabled: bool,
     pub params: BTreeMap<String, Param>,
@@ -138,6 +142,25 @@ impl EffectInstance {
     }
     pub fn is_animated(&self) -> bool {
         self.params.values().any(Param::is_animated) || self.masks.iter().any(Mask::is_animated)
+    }
+    /// Mint independent permanent stamps for a copied/pasted effect and its masks.
+    pub fn reidentify_as_copy(&mut self) {
+        self.uid = Some(EntityUid::fresh());
+        for m in &mut self.masks {
+            m.uid = Some(EntityUid::fresh());
+        }
+    }
+    /// Value equality ignoring permanent stamps (for through-edit healing).
+    pub fn eq_ignoring_uid(&self, other: &Self) -> bool {
+        let Self { uid: _, effect, enabled, params, masks, post_fader, essential, layer } = self;
+        effect == &other.effect
+            && enabled == &other.enabled
+            && params == &other.params
+            && masks.len() == other.masks.len()
+            && masks.iter().zip(&other.masks).all(|(a, b)| a.eq_ignoring_uid(b))
+            && post_fader == &other.post_fader
+            && essential == &other.essential
+            && layer == &other.layer
     }
 }
 
@@ -963,10 +986,11 @@ mod tests {
             assert_eq!(find_effect_by_name(old).unwrap().id, id);
             assert_eq!(find_effect_by_name(&old.to_uppercase()).unwrap().id, id);
             assert_eq!(find_effect_by_name(label).unwrap().id, id);
-            let saved = serde_json::to_value(def.instance()).unwrap();
+            let inst = def.instance();
+            let saved = serde_json::to_value(&inst).unwrap();
             assert_eq!(saved["effect"], id);
             let loaded: EffectInstance = serde_json::from_value(saved).unwrap();
-            assert_eq!(loaded, def.instance());
+            assert_eq!(loaded, inst);
         }
     }
 

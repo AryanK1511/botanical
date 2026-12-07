@@ -770,6 +770,8 @@ mod tests {
         TrackItem {
             custom_label_color: None,
             id: crate::ClipId(1),
+            uid: None,
+            split_parents: Vec::new(),
             item: crate::ItemId(2),
             name: "d".into(),
             label: crate::Label::Iris,

@@ -424,6 +424,7 @@ fn audio_transition_on_a_cut_crossfades_through_the_handles() {
     let effect = filmcraft_project::vtransition::find_transition("constant_gain", filmcraft_project::EffectKind::AudioTransition).unwrap().instance();
     let tr = Transition {
         id: TransitionId(1),
+        uid: None,
         effect,
         start: sec(0.75),
         duration: sec(0.5),

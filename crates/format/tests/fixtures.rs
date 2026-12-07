@@ -170,9 +170,11 @@ pub fn big_project(n: usize) -> Project {
     let mut at = seq.audio_tracks[0].clone();
     for k in 1..4 {
         vt.id = filmcraft_project::TrackId(500 + k);
+        vt.uid = Some(filmcraft_project::EntityUid::fresh());
         vt.name = format!("Video {}", k + 1);
         seq.video_tracks.push(vt.clone());
         at.id = filmcraft_project::TrackId(600 + k);
+        at.uid = Some(filmcraft_project::EntityUid::fresh());
         at.name = format!("Audio {}", k + 1);
         seq.audio_tracks.push(at.clone());
     }
@@ -182,11 +184,13 @@ pub fn big_project(n: usize) -> Project {
         let slot = (i / 4) as i64;
         let mut v = v0.clone();
         v.id = ClipId(next);
+        v.reidentify_as_copy();
         v.start = Tick(dur.0 * slot);
         v.duration = dur;
         v.link = Some(next);
         let mut a = a0.clone();
         a.id = ClipId(next + 1);
+        a.reidentify_as_copy();
         a.start = v.start;
         a.duration = dur;
         a.link = Some(next);
@@ -344,6 +348,7 @@ fn next_id_is_raised_past_every_id_in_the_file() {
         author: String::new(),
         custom_color: None,
         id: MarkerId(id),
+        uid: None,
         start: Tick::ZERO,
         duration: Tick::ZERO,
         name: String::new(),
@@ -366,7 +371,7 @@ fn next_id_is_raised_past_every_id_in_the_file() {
                 p.add_bin("Bin", None);
             }),
         ),
-        ("search bin", Box::new(|p| p.search_bins.push(SearchBin { id: BinId(BIG), name: "Find".into(), query: Default::default() }))),
+        ("search bin", Box::new(|p| p.search_bins.push(SearchBin { id: BinId(BIG), uid: None, name: "Find".into(), query: Default::default() }))),
         ("media marker", Box::new(move |p| p.item_mut(ItemId(5)).unwrap().as_media_mut().unwrap().markers.push(marker(BIG)))),
         ("sequence marker", Box::new(move |p| p.sequence_mut(seq).unwrap().markers[0].id = MarkerId(BIG))),
         ("track", Box::new(move |p| p.sequence_mut(seq).unwrap().audio_tracks[0].id = TrackId(BIG))),
@@ -383,6 +388,7 @@ fn next_id_is_raised_past_every_id_in_the_file() {
                 let effect = clip.effects[0].clone();
                 s.video_tracks[0].transitions.push(Transition {
                     id: TransitionId(BIG),
+                    uid: None,
                     effect,
                     start: clip.start,
                     duration: Tick::ZERO,
@@ -403,6 +409,8 @@ fn next_id_is_raised_past_every_id_in_the_file() {
                 let mut track = CaptionTrack::new(TrackId(7), "Subtitle".into(), CaptionFormat::Subtitle);
                 track.captions.push(Caption {
                     id: ClipId(BIG),
+                    uid: None,
+                    split_parents: Vec::new(),
                     start: Tick::ZERO,
                     duration: Tick(1),
                     text: "Hi".into(),
@@ -450,6 +458,7 @@ fn next_id_is_raised_past_every_id_in_the_file() {
                 let clip = s.video_tracks[0].items[0].clone();
                 s.video_tracks[0].transitions.push(Transition {
                     id: TransitionId(9),
+                    uid: None,
                     effect: clip.effects[0].clone(),
                     start: clip.start,
                     duration: Tick::ZERO,
@@ -524,4 +533,37 @@ fn an_exhausted_id_space_is_refused_on_load() {
     let mut p = base;
     p.next_id = Project::MAX_NEXT_ID;
     assert_eq!(decode(&encode(&p, false)).unwrap().project.next_id, Project::MAX_NEXT_ID, "the last usable next_id still opens");
+}
+
+#[test]
+fn legacy_fixture_backfills_deterministic_stamps_and_repairs_duplicates() {
+    let raw = fixture("v1-edit.fcproj");
+    let first = decode(&raw).unwrap().project;
+    let second = decode(&raw).unwrap().project;
+    assert_eq!(first, second, "backfilling the same legacy file twice yields identical stamps");
+
+    // Every stamped entity carries a non-zero 128-bit stamp and survives save/reload unchanged.
+    assert!(first.root.uid.is_some_and(|u| !u.is_zero()));
+    let seq = first.sequence(ItemId(21)).unwrap();
+    assert!(seq.video_tracks[0].uid.is_some());
+    assert!(seq.video_tracks[0].items[0].uid.is_some());
+    assert!(seq.video_tracks[0].items[0].effects.iter().all(|e| e.uid.is_some()));
+    assert!(seq.markers[0].uid.is_some());
+    let reloaded = decode(&encode(&first, false)).unwrap().project;
+    assert_eq!(reloaded, first);
+
+    // Hostile duplicate track uid and all-zero marker uid are repaired deterministically on reload.
+    let mut damaged = first;
+    let dup = damaged.sequence(ItemId(21)).unwrap().video_tracks[0].uid;
+    let s = damaged.sequence_mut(ItemId(21)).unwrap();
+    s.audio_tracks[0].uid = dup;
+    s.markers[0].uid = Some(filmcraft_project::EntityUid([0; 16]));
+    let bytes = encode(&damaged, false);
+    let rep_a = decode(&bytes).unwrap().project;
+    let rep_b = decode(&bytes).unwrap().project;
+    assert_eq!(rep_a, rep_b);
+    let s = rep_a.sequence(ItemId(21)).unwrap();
+    assert_eq!(s.video_tracks[0].uid, dup);
+    assert_ne!(s.audio_tracks[0].uid, dup);
+    assert!(s.markers[0].uid.is_some_and(|u| !u.is_zero()));
 }

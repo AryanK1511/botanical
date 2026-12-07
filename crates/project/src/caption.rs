@@ -11,7 +11,7 @@
 use filmcraft_time::{Tick, TimeRange};
 use serde::{Deserialize, Serialize};
 
-use crate::{ClipId, TrackId};
+use crate::{ClipId, EntityUid, TrackId};
 
 /// Caption stream format of a track (Premiere's "Caption Format" choices).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -121,6 +121,11 @@ impl Default for CaptionStyle {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Caption {
     pub id: ClipId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<EntityUid>,
+    /// Ordered stamps of ancestor captions this piece was split from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub split_parents: Vec<EntityUid>,
     /// Timeline start (sequence ticks).
     pub start: Tick,
     pub duration: Tick,
@@ -148,12 +153,19 @@ impl Caption {
     pub fn plain_lines(&self) -> Vec<String> {
         plain_text(&self.text).lines().map(str::to_string).collect()
     }
+    /// Mint an independent permanent stamp for a copied/pasted caption.
+    pub fn reidentify_as_copy(&mut self) {
+        self.uid = Some(EntityUid::fresh());
+        self.split_parents.clear();
+    }
 }
 
 /// A caption track (shown in the caption area above the video tracks).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CaptionTrack {
     pub id: TrackId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<EntityUid>,
     pub name: String,
     pub format: CaptionFormat,
     /// BCP-47 language tag (`en`, `fr-CA`…).
@@ -182,6 +194,7 @@ impl CaptionTrack {
     pub fn new(id: TrackId, name: String, format: CaptionFormat) -> Self {
         Self {
             id,
+            uid: Some(EntityUid::fresh()),
             name,
             format,
             language: "en".into(),
@@ -338,6 +351,8 @@ mod tests {
         for (i, s) in [0i64, 100, 300].iter().enumerate() {
             t.captions.push(Caption {
                 id: ClipId(i as u64),
+                uid: None,
+                split_parents: Vec::new(),
                 start: Tick(*s),
                 duration: Tick(50),
                 text: format!("c{i}"),
@@ -359,6 +374,8 @@ mod tests {
         for (id, start) in [(1, i64::MAX), (2, 10)] {
             track.captions.push(Caption {
                 id: ClipId(id),
+                uid: None,
+                split_parents: Vec::new(),
                 start: Tick(start),
                 duration: Tick(50),
                 text: String::new(),

@@ -2,8 +2,8 @@ use super::HexColor;
 use super::label::Label;
 use super::sequence::bounded_time_range;
 use super::{
-    ClipId, Deserialize, EffectInstance, EssentialSound, GraphicMeta, ItemId, MarkerId, MixerStrip, MulticamSel, ParamValue, Serialize, Tick, TimeRange,
-    TrackId, TransitionId, graphic, mask,
+    ClipId, Deserialize, EffectInstance, EntityUid, EssentialSound, GraphicMeta, ItemId, MarkerId, MixerStrip, MulticamSel, ParamValue, Serialize, Tick,
+    TimeRange, TrackId, TransitionId, graphic, mask,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +31,8 @@ pub struct Marker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_color: Option<HexColor>,
     pub id: MarkerId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<EntityUid>,
     pub start: Tick,
     pub duration: Tick,
     pub name: String,
@@ -63,6 +65,11 @@ fn is_zero_stream(stream: &usize) -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TrackItem {
     pub id: ClipId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<EntityUid>,
+    /// Ordered stamps of ancestor clips this piece was split from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub split_parents: Vec<EntityUid>,
     pub item: ItemId,
     pub name: String,
     pub label: Label,
@@ -246,6 +253,18 @@ impl TrackItem {
                     || e.def().is_some_and(|d| d.params.iter().any(|p| e.params.get(p.id).is_some_and(|v| !param_eq_default(&v.value, &p.default)))))
         })
     }
+
+    /// Mint independent permanent stamps for a duplicated/pasted clip and its owned children.
+    pub fn reidentify_as_copy(&mut self) {
+        self.uid = Some(EntityUid::fresh());
+        self.split_parents.clear();
+        for e in &mut self.effects {
+            e.reidentify_as_copy();
+        }
+        for mk in &mut self.markers {
+            mk.uid = Some(EntityUid::fresh());
+        }
+    }
 }
 
 fn param_eq_default(v: &ParamValue, d: &ParamValue) -> bool {
@@ -267,6 +286,8 @@ pub enum TransitionAlign {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Transition {
     pub id: TransitionId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<EntityUid>,
     pub effect: EffectInstance,
     /// Timeline range covered by the transition.
     pub start: Tick,
@@ -293,11 +314,18 @@ impl Transition {
         }
         (((t - self.start).0 as f64) / self.duration.0 as f64).clamp(0.0, 1.0)
     }
+    /// Mint independent permanent stamps for a copied/pasted transition and its effect.
+    pub fn reidentify_as_copy(&mut self) {
+        self.uid = Some(EntityUid::fresh());
+        self.effect.reidentify_as_copy();
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Track {
     pub id: TrackId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<EntityUid>,
     pub kind: TrackKind,
     pub name: String,
     pub items: Vec<TrackItem>,
@@ -328,6 +356,7 @@ impl Track {
     pub fn new(id: TrackId, kind: TrackKind, name: String) -> Self {
         Self {
             id,
+            uid: Some(EntityUid::fresh()),
             kind,
             name,
             items: Vec::new(),

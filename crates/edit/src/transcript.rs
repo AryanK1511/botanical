@@ -466,6 +466,8 @@ pub fn blocks_to_captions(blocks: &[CaptionBlock], ctx: &mut EditCtx) -> Vec<Cap
         .iter()
         .map(|b| Caption {
             id: ClipId(ctx.alloc()),
+            uid: Some(filmcraft_project::EntityUid::fresh()),
+            split_parents: Vec::new(),
             start: b.start,
             duration: b.end - b.start,
             text: b.text.clone(),

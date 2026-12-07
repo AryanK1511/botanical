@@ -211,6 +211,7 @@ pub(crate) fn route(s: &mut Session, id: &str, p: &Value) -> Result<Option<Value
                     author,
                     custom_color,
                     id: marker,
+                    uid: Some(filmcraft_project::EntityUid::fresh()),
                     start: time,
                     duration,
                     name,

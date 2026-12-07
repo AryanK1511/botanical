@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::effect::{ParamDef, ParamKind};
 use crate::keyframe::{Param, ParamValue};
+use crate::uid::EntityUid;
 
 /// Circle tangent length for a 4-segment cubic approximation of a quarter circle.
 pub const KAPPA: f64 = 0.552_284_749_830_793_4;
@@ -376,6 +377,8 @@ impl TrackMethod {
 /// A mask on an effect instance.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Mask {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<EntityUid>,
     pub name: String,
     /// `ParamValue::Path`.
     pub path: Param,
@@ -399,6 +402,7 @@ pub const MASK_PARAMS: [&str; 4] = ["path", "feather", "opacity", "expansion"];
 impl Mask {
     pub fn new(name: impl Into<String>, path: MaskPath) -> Self {
         Self {
+            uid: Some(EntityUid::fresh()),
             name: name.into(),
             path: Param::new(ParamValue::Path(path)),
             feather: Param::new(ParamValue::Float(10.0)),
@@ -439,6 +443,18 @@ impl Mask {
     /// Keyframe times of every mask parameter (for the keyframe lane / presets).
     pub fn params_mut(&mut self) -> [&mut Param; 4] {
         [&mut self.path, &mut self.feather, &mut self.opacity, &mut self.expansion]
+    }
+    /// Value equality ignoring permanent stamps.
+    pub fn eq_ignoring_uid(&self, other: &Self) -> bool {
+        let Self { uid: _, name, path, feather, opacity, expansion, inverted, mode, track_method } = self;
+        name == &other.name
+            && path == &other.path
+            && feather == &other.feather
+            && opacity == &other.opacity
+            && expansion == &other.expansion
+            && inverted == &other.inverted
+            && mode == &other.mode
+            && track_method == &other.track_method
     }
 }
 

@@ -486,6 +486,7 @@ fn simplify(s: &mut Session, p: &Value) -> Result<Value> {
     let (id, report) = s.edit("Simplify Sequence", |pr, st| {
         let ItemKind::Sequence(q) = &src.kind else { return Err(EngineError::NoSequence) };
         let mut q = (**q).clone();
+        q.reidentify_as_copy();
         let report = simplify_sequence(pr, &mut q, &o);
         // the copy's tracks, clips and markers get ids of their own (see `edit.duplicate`)
         q.reassign_ids(&mut || pr.alloc_id());
@@ -555,7 +556,19 @@ fn add_flash_cue(s: &mut Session, p: &Value) -> Result<Value> {
     let dur = u64_p(p, "durationFrames").map(|f| s.sequence_rate().tick_of(f as i64)).unwrap_or(Tick::ZERO);
     let id = s.edit_sequence("Add Flash Cue Marker", |q, ctx, _| {
         let id = MarkerId(ctx.alloc());
-        q.markers.push(Marker { url: String::new(), author, custom_color, id, start: t, duration: dur, name, comment, kind: MarkerKind::FlashCue, color });
+        q.markers.push(Marker {
+            url: String::new(),
+            author,
+            custom_color,
+            id,
+            uid: Some(filmcraft_project::EntityUid::fresh()),
+            start: t,
+            duration: dur,
+            name,
+            comment,
+            kind: MarkerKind::FlashCue,
+            color,
+        });
         q.markers.sort_by_key(|m| m.start);
         Ok(id)
     })?;

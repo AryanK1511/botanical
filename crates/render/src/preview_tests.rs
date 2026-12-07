@@ -94,6 +94,7 @@ fn transitions_are_their_own_segments() {
     let r = FrameRate::FPS_24;
     let tr = filmcraft_project::Transition {
         id: Default::default(),
+        uid: None,
         effect: find_effect("cross_dissolve").unwrap().instance(),
         start: r.tick_of(36),
         duration: r.tick_of(24),

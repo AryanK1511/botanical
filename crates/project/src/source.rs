@@ -1,6 +1,9 @@
-use super::item::{ItemKind, MediaClip, ProjectItem};
-use super::sequence::{conformed_size, sane_par};
-use super::{BTreeMap, ClipId, EffectInstance, ItemId, ParamValue, Project, TimeRange, Vec2, effect};
+use std::collections::BTreeSet;
+
+use super::item::{Bin, BinEntry, ItemKind, MediaClip, ProjectItem};
+use super::sequence::{Sequence, conformed_size, sane_par};
+use super::track::Track;
+use super::{BTreeMap, ClipId, EffectInstance, EntityUid, ItemId, ParamValue, Project, TimeRange, Vec2, effect};
 
 /// Resolve NaN "auto" point defaults (frame centre / source centre) in an effect instance.
 pub fn resolve_auto_points(e: &mut EffectInstance, frame: (u32, u32), source: (u32, u32)) {
@@ -55,6 +58,35 @@ impl Project {
         }
         for graphic in self.source_graphics.values_mut() {
             changed |= crate::graphic::ensure_layer_uids(&mut graphic.layers);
+        }
+        changed
+    }
+
+    /// Assign deterministic [`EntityUid`] stamps to any unstamped, zero, or duplicated entity in
+    /// the project (legacy backfill and hostile-duplicate repair on load). Returns whether any
+    /// field changed.
+    pub fn ensure_entity_uids(&mut self) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut changed = stamp_bin(&mut self.root, &mut seen);
+        for sb in &mut self.search_bins {
+            changed |= stamp_uid(&mut sb.uid, &mut seen, "search_bin", &[sb.id.0]);
+        }
+        for (&item_id, item) in &mut self.items {
+            changed |= stamp_uid(&mut item.uid, &mut seen, "item", &[item_id.0]);
+            match &mut item.kind {
+                ItemKind::Media(m) => {
+                    for mk in &mut m.markers {
+                        changed |= stamp_uid(&mut mk.uid, &mut seen, "media_marker", &[item_id.0, mk.id.0]);
+                    }
+                }
+                ItemKind::Sequence(seq) => {
+                    changed |= stamp_sequence(std::sync::Arc::make_mut(seq), item_id.0, &mut seen);
+                }
+                _ => {}
+            }
+        }
+        for (&item_id, sg) in &mut self.source_graphics {
+            changed |= stamp_effects(&mut sg.layers, "source_graphic_effect", "source_graphic_mask", &[item_id.0]);
         }
         changed
     }
@@ -187,4 +219,93 @@ impl Project {
 
 fn has_auto_point(e: &EffectInstance) -> bool {
     e.params.values().any(|p| matches!(&p.value, ParamValue::Vec2(v) if v.x.is_nan() || v.y.is_nan()))
+}
+
+fn stamp_uid(uid: &mut Option<EntityUid>, seen: &mut BTreeSet<EntityUid>, domain: &str, base: &[u64]) -> bool {
+    if let Some(u) = *uid
+        && !u.is_zero()
+        && seen.insert(u)
+    {
+        return false;
+    }
+    let mut parts = Vec::with_capacity(base.len() + 1);
+    parts.extend_from_slice(base);
+    let mut candidate = EntityUid::deterministic(domain, &parts);
+    let mut attempt = 1u64;
+    while !seen.insert(candidate) {
+        parts.truncate(base.len());
+        parts.push(attempt);
+        candidate = EntityUid::deterministic(domain, &parts);
+        attempt = attempt.saturating_add(1);
+    }
+    *uid = Some(candidate);
+    true
+}
+
+fn stamp_bin(bin: &mut Bin, seen: &mut BTreeSet<EntityUid>) -> bool {
+    let mut changed = stamp_uid(&mut bin.uid, seen, "bin", &[bin.id.0]);
+    for child in &mut bin.children {
+        if let BinEntry::Bin(sub) = child {
+            changed |= stamp_bin(sub, seen);
+        }
+    }
+    changed
+}
+
+fn stamp_effects(effects: &mut [EffectInstance], domain: &str, mask_domain: &str, owner: &[u64]) -> bool {
+    let mut eff_seen = BTreeSet::new();
+    let mut changed = false;
+    let mut parts = Vec::with_capacity(owner.len() + 2);
+    for (ei, e) in effects.iter_mut().enumerate() {
+        parts.clear();
+        parts.extend_from_slice(owner);
+        parts.push(ei as u64);
+        changed |= stamp_uid(&mut e.uid, &mut eff_seen, domain, &parts);
+        let mut mask_seen = BTreeSet::new();
+        for (mi, m) in e.masks.iter_mut().enumerate() {
+            parts.truncate(owner.len() + 1);
+            parts.push(mi as u64);
+            changed |= stamp_uid(&mut m.uid, &mut mask_seen, mask_domain, &parts);
+        }
+    }
+    changed
+}
+
+fn stamp_track(tr: &mut Track, seq_id: u64, kind_tag: u64, seen: &mut BTreeSet<EntityUid>) -> bool {
+    let mut changed = stamp_uid(&mut tr.uid, seen, "track", &[seq_id, kind_tag, tr.id.0]);
+    changed |= stamp_effects(&mut tr.effects, "track_effect", "track_mask", &[seq_id, tr.id.0]);
+    for ti in &mut tr.items {
+        changed |= stamp_uid(&mut ti.uid, seen, "clip", &[seq_id, tr.id.0, ti.id.0]);
+        changed |= stamp_effects(&mut ti.effects, "clip_effect", "clip_mask", &[seq_id, tr.id.0, ti.id.0]);
+        // Clip markers are per-clip unique so split siblings retain identical marker stamps across reload.
+        let mut marker_seen = BTreeSet::new();
+        for mk in &mut ti.markers {
+            changed |= stamp_uid(&mut mk.uid, &mut marker_seen, "clip_marker", &[seq_id, tr.id.0, ti.id.0, mk.id.0]);
+        }
+    }
+    for trn in &mut tr.transitions {
+        changed |= stamp_uid(&mut trn.uid, seen, "transition", &[seq_id, tr.id.0, trn.id.0]);
+        changed |= stamp_effects(std::slice::from_mut(&mut trn.effect), "transition_effect", "transition_mask", &[seq_id, tr.id.0, trn.id.0]);
+    }
+    changed
+}
+
+fn stamp_sequence(seq: &mut Sequence, seq_id: u64, seen: &mut BTreeSet<EntityUid>) -> bool {
+    let mut changed = false;
+    for mk in &mut seq.markers {
+        changed |= stamp_uid(&mut mk.uid, seen, "seq_marker", &[seq_id, mk.id.0]);
+    }
+    changed |= stamp_effects(&mut seq.master_effects, "master_effect", "master_mask", &[seq_id]);
+    for (kind_tag, tracks) in [(0u64, &mut seq.video_tracks), (1, &mut seq.audio_tracks), (2, &mut seq.submix_tracks)] {
+        for tr in tracks {
+            changed |= stamp_track(tr, seq_id, kind_tag, seen);
+        }
+    }
+    for ct in &mut seq.caption_tracks {
+        changed |= stamp_uid(&mut ct.uid, seen, "caption_track", &[seq_id, ct.id.0]);
+        for c in &mut ct.captions {
+            changed |= stamp_uid(&mut c.uid, seen, "caption", &[seq_id, ct.id.0, c.id.0]);
+        }
+    }
+    changed
 }

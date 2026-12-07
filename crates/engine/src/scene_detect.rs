@@ -354,6 +354,7 @@ fn apply_results(s: &mut Session, seq_id: ItemId, apply: SceneApply, results: Ve
                             author: String::new(),
                             custom_color: None,
                             id: MarkerId(id),
+                            uid: Some(filmcraft_project::EntityUid::fresh()),
                             start: *mt,
                             duration: Tick::ZERO,
                             name: "Scene Edit".into(),

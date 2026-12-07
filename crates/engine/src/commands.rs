@@ -2393,6 +2393,15 @@ fn build() -> Vec<CommandSpec> {
                         // let a selection or edit meant for one reach the other
                         let mut kind = it.kind;
                         kind.reassign_ids(&mut || p.alloc_id());
+                        match &mut kind {
+                            ItemKind::Sequence(seq) => std::sync::Arc::make_mut(seq).reidentify_as_copy(),
+                            ItemKind::Media(media) => {
+                                for mk in &mut media.markers {
+                                    mk.uid = Some(filmcraft_project::EntityUid::fresh());
+                                }
+                            }
+                            _ => {}
+                        }
                         let nid = p.add_item(&format!("{} Copy", it.name), it.label, kind, bin);
                         if let Some(copy) = p.item_mut(nid) {
                             copy.custom_label_color = it.custom_label_color;
@@ -3245,6 +3254,7 @@ fn build() -> Vec<CommandSpec> {
                         author,
                         custom_color,
                         id,
+                        uid: Some(filmcraft_project::EntityUid::fresh()),
                         start: t,
                         duration: dur,
                         name,
@@ -4768,6 +4778,7 @@ fn paste(s: &mut Session, insert: bool) -> Result<Value> {
             let Some(t) = tracks.get(ti).or(tracks.last()) else { continue };
             let mut it = item.clone();
             it.id = ClipId(ctx.alloc());
+            it.reidentify_as_copy();
             new_ids.insert(item.id, it.id);
             it.start += at;
             if let Some(l) = it.link {
@@ -4790,14 +4801,16 @@ fn paste(s: &mut Session, insert: bool) -> Result<Value> {
                 continue;
             }
             let Some(t) = q.track_mut(track) else { continue };
-            t.transitions.push(Transition { id: TransitionId(ctx.alloc()), start: x.start + at, from, to, ..x.clone() });
+            let mut tr = Transition { id: TransitionId(ctx.alloc()), start: x.start + at, from, to, ..x.clone() };
+            tr.reidentify_as_copy();
+            t.transitions.push(tr);
             t.sort();
         }
         if insert && st.ripple_sequence_markers {
             crate::sequence_tools::ripple_markers(&mut q.markers, at, end - at);
         }
         for m in &markers {
-            q.markers.push(Marker { id: MarkerId(ctx.alloc()), start: m.start + at, ..m.clone() });
+            q.markers.push(Marker { id: MarkerId(ctx.alloc()), uid: Some(filmcraft_project::EntityUid::fresh()), start: m.start + at, ..m.clone() });
         }
         q.markers.sort_by_key(|m| m.start);
         st.selection = ids;
@@ -4896,6 +4909,9 @@ fn nest(s: &mut Session, p: &Value) -> Result<Value> {
             }
             for (k, ti, it) in &items {
                 let mut it = it.clone();
+                if stays(*k) {
+                    it.reidentify_as_copy();
+                }
                 it.id = copy(it.id);
                 it.start -= start;
                 nq.tracks_mut(*k).get_mut(nested_track(*k, *ti)).ok_or(EngineError::NoSequence)?.items.push(it);
@@ -4904,6 +4920,7 @@ fn nest(s: &mut Session, p: &Value) -> Result<Value> {
                 let mut trn = trn.clone();
                 if let Some(id) = fresh {
                     trn.id = filmcraft_project::TransitionId(*id);
+                    trn.reidentify_as_copy();
                 }
                 (trn.from, trn.to) = (trn.from.map(copy), trn.to.map(copy));
                 trn.start -= start;
@@ -5416,7 +5433,17 @@ pub fn preview_transition(s: &Session, p: &Value, kind: TrackKind) -> Result<(Tr
     } else {
         (cut - dur, TransitionAlign::EndAtCut)
     };
-    let tr = Transition { id: TransitionId(0), effect: instance, start: rate.snap(start), duration: dur, from, to, align, reverse };
+    let tr = Transition {
+        id: TransitionId(0),
+        uid: Some(filmcraft_project::EntityUid::fresh()),
+        effect: instance,
+        start: rate.snap(start),
+        duration: dur,
+        from,
+        to,
+        align,
+        reverse,
+    };
     Ok((track, tr))
 }
 

@@ -3,7 +3,7 @@ use super::ScriptDocument;
 use super::label::Label;
 use super::sequence::{Sequence, SplitMarks, checked_par};
 use super::track::{AudioChannels, Marker};
-use super::{BTreeMap, BinId, Deserialize, FrameRate, Generator, ItemId, MediaInfo, Serialize, TICKS_PER_SECOND, Tick, TimeRange};
+use super::{BTreeMap, BinId, Deserialize, EntityUid, FrameRate, Generator, ItemId, MediaInfo, Serialize, TICKS_PER_SECOND, Tick, TimeRange};
 
 /// Project panel Freeform stack anchor, stored as a decimal item id in item metadata.
 pub const FREEFORM_STACK: &str = "Freeform Stack";
@@ -153,6 +153,8 @@ pub enum ItemKind {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProjectItem {
     pub id: ItemId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<EntityUid>,
     pub name: String,
     pub label: Label,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -285,6 +287,8 @@ pub enum BinEntry {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Bin {
     pub id: BinId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<EntityUid>,
     pub name: String,
     pub children: Vec<BinEntry>,
 }

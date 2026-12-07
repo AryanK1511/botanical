@@ -86,14 +86,26 @@ impl Remix {
         params.insert("variations".to_string(), Param::new(ParamValue::Float(self.variations)));
         params.insert("original".to_string(), Param::new(ParamValue::Float(self.original.0 as f64)));
         params.insert("plan".to_string(), Param::new(ParamValue::Text(if self.pieces.is_empty() { String::new() } else { plan.to_text() })));
-        EffectInstance { effect: EFFECT.to_string(), enabled: true, params, masks: Vec::new(), post_fader: false, essential: false, layer: None }
+        EffectInstance {
+            uid: Some(filmcraft_project::EntityUid::fresh()),
+            effect: EFFECT.to_string(),
+            enabled: true,
+            params,
+            masks: Vec::new(),
+            post_fader: false,
+            essential: false,
+            layer: None,
+        }
     }
 
     /// Store this remix on `item` (replacing an earlier one).
     pub fn store(&self, item: &mut TrackItem) {
-        let e = self.to_effect();
+        let mut e = self.to_effect();
         match item.effects.iter_mut().find(|x| x.effect == EFFECT) {
-            Some(x) => *x = e,
+            Some(x) => {
+                e.uid = x.uid.or(e.uid);
+                *x = e;
+            }
             None => item.effects.push(e),
         }
     }

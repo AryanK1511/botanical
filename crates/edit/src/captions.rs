@@ -5,7 +5,7 @@
 //! whole edit. Locked caption tracks refuse edits. Sync-locked caption tracks follow insert and
 //! extract edits on the media tracks (see [`crate::insert`] / [`crate::extract`]).
 
-use filmcraft_project::{Caption, CaptionTrack, ClipId, Sequence, TrackId};
+use filmcraft_project::{Caption, CaptionTrack, ClipId, EntityUid, Sequence, TrackId};
 use filmcraft_time::{Tick, TimeRange};
 
 use crate::{Edge, EditCtx, EditError, Result};
@@ -47,9 +47,34 @@ pub fn add_caption(seq: &mut Sequence, track: TrackId, start: Tick, duration: Ti
         return Err(EditError::TooShort);
     }
     let id = ClipId(ctx.alloc());
-    t.captions.push(Caption { id, start, duration: dur, text: text.to_string(), speaker: None, cue_id: None, settings: String::new() });
+    t.captions.push(Caption {
+        id,
+        uid: Some(EntityUid::fresh()),
+        split_parents: Vec::new(),
+        start,
+        duration: dur,
+        text: text.to_string(),
+        speaker: None,
+        cue_id: None,
+        settings: String::new(),
+    });
     t.sort();
     Ok(id)
+}
+
+fn split_caption_pair(left: &mut Caption, new_id: ClipId, t: Tick) -> Caption {
+    let parent = *left.uid.get_or_insert_with(EntityUid::fresh);
+    let mut right = left.clone();
+    left.split_parents.push(parent);
+    right.split_parents.push(parent);
+    left.uid = Some(EntityUid::fresh());
+    right.uid = Some(EntityUid::fresh());
+    right.id = new_id;
+    right.start = t;
+    right.duration = left.end() - t;
+    right.cue_id = None;
+    left.duration = t - left.start;
+    right
 }
 
 /// Split caption `id` at `t` (strictly inside it); both halves keep the text. Returns the new
@@ -63,12 +88,7 @@ pub fn split_caption(seq: &mut Sequence, id: ClipId, t: Tick, ctx: &mut EditCtx)
     if t - c.start < min || c.end() - t < min {
         return Err(EditError::TooShort);
     }
-    let mut right = c.clone();
-    right.id = new_id;
-    right.start = t;
-    right.duration = c.end() - t;
-    right.cue_id = None;
-    c.duration = t - c.start;
+    let right = split_caption_pair(c, new_id, t);
     tr.captions.push(right);
     tr.sort();
     Ok(new_id)
@@ -110,8 +130,26 @@ pub fn merge_captions(seq: &mut Sequence, ids: &[ClipId]) -> Result<ClipId> {
     };
     let end = tr.captions[last].end();
     let text: Vec<String> = idx.iter().map(|&i| tr.captions[i].text.trim().to_string()).filter(|t| !t.is_empty()).collect();
+    let shared_parent = tr.captions[first].split_parents.last().copied();
+    let exact_siblings = first < last && shared_parent.is_some() && idx[1..].iter().all(|&i| tr.captions[i].split_parents.last().copied() == shared_parent);
+    let absorbed: Vec<EntityUid> = if exact_siblings {
+        Vec::new()
+    } else {
+        idx[1..].iter().flat_map(|&i| tr.captions[i].split_parents.iter().copied().chain(tr.captions[i].uid)).collect()
+    };
     let keep = tr.captions[first].id;
     let c = &mut tr.captions[first];
+    if exact_siblings {
+        if let Some(parent) = c.split_parents.pop() {
+            c.uid = Some(parent);
+        }
+    } else {
+        for p in absorbed {
+            if Some(p) != c.uid && !c.split_parents.contains(&p) {
+                c.split_parents.push(p);
+            }
+        }
+    }
     c.duration = end - c.start;
     c.text = text.join("\n");
     tr.captions.drain(first + 1..=last);
@@ -236,6 +274,7 @@ pub fn overwrite_captions(seq: &mut Sequence, track: TrackId, captions: &[Captio
     for c in &mut placed {
         c.id = ClipId(ctx.alloc());
         c.cue_id = None;
+        c.reidentify_as_copy();
     }
     for c in &placed {
         clear_range(tr, c.start, c.end(), min, ctx);
@@ -256,22 +295,37 @@ fn clear_range(tr: &mut CaptionTrack, a: Tick, b: Tick, min: Tick, ctx: &mut Edi
             out.push(c);
             continue;
         }
-        let mut kept_left = false;
-        if s < a && a - s >= min {
-            let mut l = c.clone();
-            l.duration = a - s;
-            out.push(l);
-            kept_left = true;
-        }
-        if e > b && e - b >= min {
-            let mut r = c;
-            if kept_left {
+        let keep_left = s < a && a - s >= min;
+        let keep_right = e > b && e - b >= min;
+        match (keep_left, keep_right) {
+            (true, true) => {
+                let mut l = c;
+                let parent = *l.uid.get_or_insert_with(EntityUid::fresh);
+                let mut r = l.clone();
+                l.split_parents.push(parent);
+                r.split_parents.push(parent);
+                l.uid = Some(EntityUid::fresh());
+                r.uid = Some(EntityUid::fresh());
+                l.duration = a - s;
                 r.id = ClipId(ctx.alloc());
                 r.cue_id = None;
+                r.start = b;
+                r.duration = e - b;
+                out.push(l);
+                out.push(r);
             }
-            r.start = b;
-            r.duration = e - b;
-            out.push(r);
+            (true, false) => {
+                let mut l = c;
+                l.duration = a - s;
+                out.push(l);
+            }
+            (false, true) => {
+                let mut r = c;
+                r.start = b;
+                r.duration = e - b;
+                out.push(r);
+            }
+            (false, false) => {}
         }
     }
     tr.captions = out;
@@ -312,17 +366,13 @@ pub fn shift_from(tr: &mut CaptionTrack, at: Tick, delta: Tick) {
 
 /// Open a gap of `dur` at `at` (insert edit): a caption straddling `at` is split.
 pub fn insert_gap(tr: &mut CaptionTrack, at: Tick, dur: Tick, ctx: &mut EditCtx) {
-    if let Some(c) = tr.caption_at(at).filter(|c| c.start < at).cloned() {
-        let mut right = c.clone();
-        right.id = ClipId(ctx.alloc());
-        right.start = at;
-        right.duration = c.end() - at;
-        right.cue_id = None;
-        if let Some(l) = tr.caption_mut(c.id) {
-            l.duration = at - c.start;
+    if let Some(cid) = tr.caption_at(at).filter(|c| c.start < at).map(|c| c.id) {
+        let new_id = ClipId(ctx.alloc());
+        if let Some(left) = tr.caption_mut(cid) {
+            let right = split_caption_pair(left, new_id, at);
+            tr.captions.push(right);
+            tr.sort();
         }
-        tr.captions.push(right);
-        tr.sort();
     }
     shift_from(tr, at, dur);
 }
@@ -368,6 +418,8 @@ mod tests {
         for (i, (s, d, t)) in captions.iter().enumerate() {
             tr.captions.push(Caption {
                 id: ClipId(1000 + i as u64),
+                uid: Some(EntityUid::fresh()),
+                split_parents: Vec::new(),
                 start: Tick(*s),
                 duration: Tick(*d),
                 text: t.to_string(),
@@ -453,6 +505,8 @@ mod tests {
         let mut n = 1;
         let copy = |s: i64, d: i64, t: &str| Caption {
             id: ClipId(1),
+            uid: Some(EntityUid::fresh()),
+            split_parents: Vec::new(),
             start: Tick(s),
             duration: Tick(d),
             text: t.into(),
@@ -487,5 +541,51 @@ mod tests {
         seq.caption_track_mut(tid).unwrap().locked = true;
         assert_eq!(set_caption(&mut seq, ClipId(1000), Some("x"), None), Err(EditError::Locked));
         assert_eq!(delete_captions(&mut seq, &[ClipId(1000)], false), Err(EditError::Locked));
+    }
+
+    #[test]
+    fn caption_split_merge_and_overwrite_track_lineage() {
+        let (mut seq, tid) = seq_with(&[(0, 120, "hello"), (120, 60, "world")]);
+        let mut n = 1;
+        let uid_a = seq.find_caption(ClipId(1000)).unwrap().1.uid.unwrap();
+        let uid_w = seq.find_caption(ClipId(1001)).unwrap().1.uid.unwrap();
+
+        // A -> B, C then C -> D, E
+        let c_id = split_caption(&mut seq, ClipId(1000), Tick(40), &mut ctx(&mut n)).unwrap();
+        let uid_c = seq.find_caption(c_id).unwrap().1.uid.unwrap();
+        let e_id = split_caption(&mut seq, c_id, Tick(80), &mut ctx(&mut n)).unwrap();
+        let tr = seq.caption_track(tid).unwrap();
+        assert_eq!(tr.captions[0].split_parents, vec![uid_a]);
+        assert_eq!(tr.captions[1].split_parents, vec![uid_a, uid_c]);
+        assert_eq!(tr.captions[2].split_parents, vec![uid_a, uid_c]);
+        assert_ne!(tr.captions[1].uid, tr.captions[2].uid);
+
+        // Merge direct siblings D + E -> restores C ([A]), then B + C -> restores A ([]).
+        merge_captions(&mut seq, &[c_id, e_id]).unwrap();
+        let tr = seq.caption_track(tid).unwrap();
+        assert_eq!(tr.captions[1].uid, Some(uid_c));
+        assert_eq!(tr.captions[1].split_parents, vec![uid_a]);
+        merge_captions(&mut seq, &[ClipId(1000), c_id]).unwrap();
+        let tr = seq.caption_track(tid).unwrap();
+        assert_eq!(tr.captions[0].uid, Some(uid_a));
+        assert!(tr.captions[0].split_parents.is_empty());
+
+        // Merge unrelated A + W -> keeps A and records W in lineage.
+        merge_captions(&mut seq, &[ClipId(1000), ClipId(1001)]).unwrap();
+        let merged = &seq.caption_track(tid).unwrap().captions[0];
+        assert_eq!(merged.uid, Some(uid_a));
+        assert_eq!(merged.split_parents, vec![uid_w]);
+
+        // Overwrite pasting a copy mints a fresh stamp with empty lineage, and splits what lies underneath.
+        let mut src = merged.clone();
+        src.start = Tick(50);
+        src.duration = Tick(40);
+        let pasted_ids = overwrite_captions(&mut seq, tid, &[src], &mut ctx(&mut n)).unwrap();
+        let tr = seq.caption_track(tid).unwrap();
+        let pasted = tr.caption(pasted_ids[0]).unwrap();
+        assert_ne!(pasted.uid, Some(uid_a));
+        assert!(pasted.split_parents.is_empty());
+        assert_eq!(tr.captions[0].split_parents, vec![uid_w, uid_a]);
+        assert_eq!(tr.captions[2].split_parents, vec![uid_w, uid_a]);
     }
 }

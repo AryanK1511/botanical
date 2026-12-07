@@ -49,6 +49,8 @@ pub fn track_from_document(doc: &Document, id: TrackId, name: &str, format: Capt
         .filter(|c| c.end > c.start)
         .map(|c| Caption {
             id: ClipId(alloc()),
+            uid: Some(filmcraft_project::EntityUid::fresh()),
+            split_parents: Vec::new(),
             start: filmcraft_time::Tick(c.start.0),
             duration: filmcraft_time::Tick((c.end - c.start).0),
             text: c.text.clone(),

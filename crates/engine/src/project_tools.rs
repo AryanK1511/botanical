@@ -453,7 +453,7 @@ fn new_search_bin(s: &mut Session, p: &Value) -> Result<Value> {
     let name = str_p(p, "name").map(str::to_string).unwrap_or_else(|| q.rows.iter().find(|r| !r.text.is_empty()).map(|r| r.text.clone()).unwrap_or_default());
     let b = s.edit("New Search Bin", |pr, _| {
         let id = filmcraft_project::BinId(pr.alloc_id());
-        let b = SearchBin { id, name, query: q };
+        let b = SearchBin { id, uid: Some(filmcraft_project::EntityUid::fresh()), name, query: q };
         pr.search_bins.push(b.clone());
         Ok(b)
     })?;

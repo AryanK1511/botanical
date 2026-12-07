@@ -27,6 +27,7 @@ pub mod multicam;
 pub mod narration;
 pub mod script;
 pub mod transcript;
+pub mod uid;
 pub mod vtransition;
 
 use std::collections::BTreeMap;
@@ -51,6 +52,7 @@ pub use script::{
     ScriptTakeId,
 };
 pub use transcript::{Speaker, Transcript, Word};
+pub use uid::EntityUid;
 
 macro_rules! id_type {
     ($name:ident) => {
@@ -162,7 +164,7 @@ impl Project {
             custom_colors: Vec::new(),
             custom_color_names: BTreeMap::new(),
             settings: ProjectSettings::default(),
-            root: Bin { id: BinId(0), name: name.into(), children: Vec::new() },
+            root: Bin { id: BinId(0), uid: Some(EntityUid::fresh()), name: name.into(), children: Vec::new() },
             items: BTreeMap::new(),
             next_id: 1,
             luts: Vec::new(),
@@ -253,7 +255,17 @@ impl Project {
         let created = id.0;
         self.items.insert(
             id,
-            ProjectItem { id, name: name.into(), label, custom_label_color: None, kind, metadata: BTreeMap::new(), created, split: SplitMarks::default() },
+            ProjectItem {
+                id,
+                uid: Some(EntityUid::fresh()),
+                name: name.into(),
+                label,
+                custom_label_color: None,
+                kind,
+                metadata: BTreeMap::new(),
+                created,
+                split: SplitMarks::default(),
+            },
         );
         if let Some(b) = bin.and_then(|b| self.root.find_bin_mut(b)) {
             b.children.push(BinEntry::Item(id));
@@ -265,7 +277,7 @@ impl Project {
 
     pub fn add_bin(&mut self, name: &str, parent: Option<BinId>) -> BinId {
         let id = BinId(self.alloc_id());
-        let bin = Bin { id, name: name.into(), children: Vec::new() };
+        let bin = Bin { id, uid: Some(EntityUid::fresh()), name: name.into(), children: Vec::new() };
         match parent.and_then(|p| self.root.find_bin_mut(p)) {
             Some(p) => p.children.push(BinEntry::Bin(bin)),
             None => self.root.children.push(BinEntry::Bin(bin)),
@@ -500,6 +512,8 @@ impl Project {
         Some(TrackItem {
             custom_label_color: self.item(item).and_then(|i| i.custom_label_color),
             id,
+            uid: Some(EntityUid::fresh()),
+            split_parents: Vec::new(),
             item,
             name,
             label,

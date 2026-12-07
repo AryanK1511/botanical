@@ -778,7 +778,17 @@ impl<'a, 'i> Imp<'a, 'i, '_> {
             _ => TransitionAlign::CenterAtCut,
         };
         let id = TransitionId(self.b.alloc());
-        track.transitions.push(Transition { id, effect, start: s, duration: e - s, from: from.map(|f| f.0), to: to.map(|t| t.0), align, reverse: false });
+        track.transitions.push(Transition {
+            id,
+            uid: Some(filmcraft_project::EntityUid::fresh()),
+            effect,
+            start: s,
+            duration: e - s,
+            from: from.map(|f| f.0),
+            to: to.map(|t| t.0),
+            align,
+            reverse: false,
+        });
         track.sort();
     }
 
@@ -875,6 +885,7 @@ fn read_markers(n: Node, rate: FrameRate, b: &mut Builder) -> Vec<Marker> {
             author: String::new(),
             custom_color: None,
             id: MarkerId(b.alloc()),
+            uid: Some(filmcraft_project::EntityUid::fresh()),
             start,
             duration,
             name: child_text(m, "name").unwrap_or("").to_string(),

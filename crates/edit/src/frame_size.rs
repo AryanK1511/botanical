@@ -91,6 +91,8 @@ mod tests {
         TrackItem {
             custom_label_color: None,
             id: ClipId(id),
+            uid: None,
+            split_parents: Vec::new(),
             item: ItemId(1),
             name: format!("c{id}"),
             label: Label::Iris,

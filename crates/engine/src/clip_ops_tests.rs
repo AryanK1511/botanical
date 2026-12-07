@@ -1010,6 +1010,7 @@ fn subclip_source_monitor_trims_and_markers() {
                 author: String::new(),
                 custom_color: None,
                 id: filmcraft_project::MarkerId(9000 + k as u64),
+                uid: None,
                 start: f(n),
                 duration: Tick::ZERO,
                 name: format!("m{n}"),
@@ -1178,6 +1179,7 @@ fn edits_leave_untouched_sequences_alone() {
         let q = std::sync::Arc::make_mut(&mut s.project).sequence_mut(ItemId(old)).unwrap();
         q.video_tracks[0].transitions.push(filmcraft_project::Transition {
             id: filmcraft_project::TransitionId(9999),
+            uid: None,
             effect: filmcraft_project::find_effect("cross_dissolve").unwrap().instance(),
             start: Tick::ZERO,
             duration: Tick(1),
@@ -1496,4 +1498,69 @@ fn rename_takes_several_clips() {
     // the same name again changes nothing and records nothing
     s.execute("clip.rename", json!({"clips": ids, "name": "Both"})).unwrap();
     assert_eq!(s.history.undo.len(), undo);
+}
+
+#[test]
+fn copy_paste_duplicate_and_paste_attributes_isolate_stamps() {
+    let mut s = demo();
+    let orig = v1(&s)[0].clone();
+    let target = v1(&s)[1].clone();
+    let orig_uid = orig.uid.unwrap();
+
+    // Add a standard effect with a mask, and a mask on Opacity, then split orig.
+    s.execute("effects.apply", json!({"clips": [orig.id.0], "effect": "gaussian_blur"})).unwrap();
+    s.execute("masks.add", json!({"clip": orig.id.0, "effect": "gaussian_blur", "shape": "ellipse"})).unwrap();
+    s.execute("masks.add", json!({"clip": orig.id.0, "effect": "opacity", "shape": "rect"})).unwrap();
+    let before_split = clip(&s, orig.id.0);
+    let blur_uid = before_split.effect("gaussian_blur").unwrap().uid.unwrap();
+    let blur_mask_uid = before_split.effect("gaussian_blur").unwrap().masks[0].uid.unwrap();
+    let op_mask_uid = before_split.effect("opacity").unwrap().masks[0].uid.unwrap();
+
+    let cut = before_split.start + Tick(before_split.duration.0 / 2);
+    s.execute("timeline.razor", json!({"time": cut.0, "clips": [orig.id.0]})).unwrap();
+    let left = clip(&s, orig.id.0);
+    assert_ne!(left.uid, Some(orig_uid));
+    assert_eq!(left.split_parents, vec![orig_uid]);
+    assert_eq!(left.effect("gaussian_blur").unwrap().uid, Some(blur_uid));
+    assert_eq!(left.effect("gaussian_blur").unwrap().masks[0].uid, Some(blur_mask_uid));
+
+    // Copy + Paste: pasted clip gets fresh clip/effect/mask stamps and empty split_parents.
+    s.state.selection = vec![left.id];
+    s.execute("edit.copy", json!({})).unwrap();
+    let end = s.active_sequence().unwrap().duration();
+    s.set_playhead(end);
+    s.execute("edit.paste", json!({})).unwrap();
+    let pasted = clip(&s, s.state.selection[0].0);
+    assert_ne!(pasted.uid, left.uid);
+    assert!(pasted.split_parents.is_empty());
+    assert_ne!(pasted.effect("gaussian_blur").unwrap().uid, Some(blur_uid));
+    assert_ne!(pasted.effect("gaussian_blur").unwrap().masks[0].uid, Some(blur_mask_uid));
+
+    // Paste Attributes onto target: destination intrinsic slots keep their uids, masks & standard effects get fresh uids.
+    let target_motion_uid = target.effect("motion").unwrap().uid;
+    let target_opacity_uid = target.effect("opacity").unwrap().uid;
+    s.execute("edit.pasteAttributes", json!({"clips": [target.id.0]})).unwrap();
+    let after = clip(&s, target.id.0);
+    assert_eq!(after.effect("motion").unwrap().uid, target_motion_uid);
+    assert_eq!(after.effect("opacity").unwrap().uid, target_opacity_uid);
+    assert_ne!(after.effect("opacity").unwrap().masks[0].uid, Some(op_mask_uid));
+    assert_ne!(after.effect("gaussian_blur").unwrap().uid, Some(blur_uid));
+    assert_ne!(after.effect("gaussian_blur").unwrap().masks[0].uid, Some(blur_mask_uid));
+
+    // Duplicate Sequence & Simplify Sequence produce fresh stamps everywhere inside the copy.
+    let seq_id = s.state.active_sequence.unwrap();
+    let src_seq = s.active_sequence().unwrap().clone();
+    s.state.project_selection = vec![seq_id];
+    let dup_id = ItemId(s.execute("edit.duplicate", json!({})).unwrap()["items"][0].as_u64().unwrap());
+    let dup_seq = s.project.sequence(dup_id).unwrap();
+    assert_ne!(s.project.item(dup_id).unwrap().uid, s.project.item(seq_id).unwrap().uid);
+    assert_ne!(dup_seq.video_tracks[0].uid, src_seq.video_tracks[0].uid);
+    assert_ne!(dup_seq.video_tracks[0].items[0].uid, src_seq.video_tracks[0].items[0].uid);
+    assert!(dup_seq.video_tracks[0].items[0].split_parents.is_empty());
+    assert_ne!(dup_seq.markers[0].uid, src_seq.markers[0].uid);
+
+    let simp_id = ItemId(s.execute("sequence.simplify", json!({})).unwrap()["sequence"].as_u64().unwrap());
+    let simp_seq = s.project.sequence(simp_id).unwrap();
+    assert_ne!(simp_seq.video_tracks[0].uid, src_seq.video_tracks[0].uid);
+    assert_ne!(simp_seq.video_tracks[0].items[0].uid, src_seq.video_tracks[0].items[0].uid);
 }

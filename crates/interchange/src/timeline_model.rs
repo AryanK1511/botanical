@@ -74,7 +74,8 @@ fn to_effect(effect: &film::EffectInstance) -> Result<shared::EffectInstance, se
         })
         .collect::<Result<_, serde_json::Error>>()?;
     // Shared OTIO emits extension fields after the shared fields; retain FilmCraft's effect-only data.
-    let ext = serde_json::json!({"masks": effect.masks, "post_fader": effect.post_fader, "essential": effect.essential, "layer": effect.layer});
+    let ext =
+        serde_json::json!({"uid": effect.uid, "masks": effect.masks, "post_fader": effect.post_fader, "essential": effect.essential, "layer": effect.layer});
     Ok(shared::EffectInstance { effect: effect.effect.clone(), enabled: effect.enabled, params, ext: Some(serde_json::to_string(&ext)?) })
 }
 
@@ -101,6 +102,7 @@ fn from_effect(effect: &shared::EffectInstance) -> Result<film::EffectInstance, 
         .collect::<Result<_, serde_json::Error>>()?;
     let ext: serde_json::Value = effect.ext.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_else(|| serde_json::json!({}));
     Ok(film::EffectInstance {
+        uid: ext.get("uid").and_then(|v| serde_json::from_value(v.clone()).ok()),
         effect: effect.effect.clone(),
         enabled: effect.enabled,
         params,
@@ -139,6 +141,7 @@ fn from_marker(marker: &shared::Marker) -> Result<film::Marker, serde_json::Erro
     };
     Ok(film::Marker {
         id: film::MarkerId(marker.id.0),
+        uid: None,
         start: Tick(marker.start.0),
         duration: Tick(marker.duration.0),
         name: marker.name.clone(),
@@ -318,6 +321,7 @@ fn from_track_item(item: &shared::TrackItem, kind: film::TrackKind, builder: &mu
 fn from_transition(t: &shared::Transition) -> Result<film::Transition, serde_json::Error> {
     Ok(film::Transition {
         id: film::TransitionId(t.id.0),
+        uid: None,
         effect: from_effect(&t.effect)?,
         start: t.start,
         duration: t.duration,
@@ -498,6 +502,7 @@ fn from_media(m: &shared::MediaClip, ext: &shared::Ext) -> Result<film::MediaCli
 fn from_bin(bin: &shared::Bin) -> film::Bin {
     film::Bin {
         id: film::BinId(bin.id.0),
+        uid: None,
         name: bin.name.clone(),
         children: bin
             .children
@@ -578,6 +583,7 @@ fn from_project(project: &shared::Project) -> Result<film::Project, serde_json::
         };
         let mut out_item = film::ProjectItem {
             id: film::ItemId(id.0),
+            uid: None,
             name: item.name.clone(),
             label: film::Label::from_name(item.label.name()).unwrap_or(film::Label::Iris),
             custom_label_color: None,
@@ -592,6 +598,7 @@ fn from_project(project: &shared::Project) -> Result<film::Project, serde_json::
         out.items.insert(out_item.id, out_item);
     }
     out.next_id = out.next_id.max(builder.p.next_id);
+    out.ensure_entity_uids();
     Ok(out)
 }
 
@@ -1165,6 +1172,7 @@ mod tests {
     #[test]
     fn effect_keyframes_and_app_fields_roundtrip() {
         let mut effect = film::EffectInstance {
+            uid: None,
             effect: "unknown".into(),
             enabled: true,
             params: Default::default(),

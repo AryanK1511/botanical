@@ -223,6 +223,7 @@ fn timecode_marker_and_in_point_sync_within_one_frame() {
             author: String::new(),
             custom_color: None,
             id: MarkerId(900 + it.0),
+            uid: None,
             start: t,
             duration: Tick::ZERO,
             name: "clap".into(),

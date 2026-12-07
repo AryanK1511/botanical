@@ -50,6 +50,7 @@ fn project() -> (Project, ItemId) {
     let q = p.sequence_mut(s).unwrap();
     q.audio_tracks[0].transitions.push(filmcraft_project::Transition {
         id,
+        uid: None,
         effect: find_effect("constant_power").unwrap().instance(),
         start: r.tick_of(45),
         duration: r.tick_of(10),

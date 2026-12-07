@@ -26,7 +26,7 @@ pub mod transitions;
 
 use std::collections::HashMap;
 
-use filmcraft_project::{ClipId, ItemId, Sequence, Track, TrackId, TrackItem, Transition, TransitionAlign, TransitionId};
+use filmcraft_project::{ClipId, EntityUid, ItemId, Sequence, Track, TrackId, TrackItem, Transition, TransitionAlign, TransitionId};
 use filmcraft_time::{Tick, TimeRange};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -111,7 +111,13 @@ pub fn split_track_at(track: &mut Track, t: Tick, ctx: &mut EditCtx, links: &mut
 fn split_track_item(track: &mut Track, t: Tick, ctx: &mut EditCtx, links: &mut HashMap<u64, u64>) -> Option<(ClipId, ClipId)> {
     let idx = track.items.iter().position(|i| i.start < t && t < i.end())?;
     let left = &mut track.items[idx];
+    let parent = *left.uid.get_or_insert_with(EntityUid::fresh);
+    // Clone before mutating so effects, masks, and clip markers retain identical stamps across both halves.
     let mut right = left.clone();
+    left.split_parents.push(parent);
+    right.split_parents.push(parent);
+    left.uid = Some(EntityUid::fresh());
+    right.uid = Some(EntityUid::fresh());
     let cut = t - left.start;
     left.duration = cut;
     let new_id = ClipId(ctx.alloc());
@@ -637,6 +643,7 @@ pub fn copy_items(seq: &mut Sequence, moves: &[(ClipId, TrackId, Tick)], insert_
         let id = ClipId(ctx.alloc());
         ids.insert(it.id, id);
         it.id = id;
+        it.reidentify_as_copy();
         if let Some(l) = it.link {
             it.link = Some(*links.entry(l).or_insert_with(|| ctx.alloc()));
         }
@@ -658,6 +665,7 @@ pub fn copy_items(seq: &mut Sequence, moves: &[(ClipId, TrackId, Tick)], insert_
     let out = if insert_mode { insert(&mut work, placed, ctx)? } else { overwrite(&mut work, placed, ctx)? };
     for (dest, mut tr) in carried {
         tr.id = TransitionId(ctx.alloc());
+        tr.reidentify_as_copy();
         tr.from = tr.from.and_then(|c| ids.get(&c).copied());
         tr.to = tr.to.and_then(|c| ids.get(&c).copied());
         let t = track_mut(&mut work, dest)?;

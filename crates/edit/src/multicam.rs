@@ -71,6 +71,9 @@ fn heal_track_where(track: &mut Track, can_join: impl Fn(&TrackItem, &TrackItem)
         if can_join(a, b) {
             let (aid, bid) = (a.id, b.id);
             let dur = b.duration;
+            let b_uid = b.uid;
+            let b_parents = b.split_parents.clone();
+            crate::through::merge_split_lineage(&mut track.items[i], b_uid, &b_parents);
             track.items[i].duration += dur;
             track.items.remove(i + 1);
             track.transitions.retain(|tr| !(tr.from == Some(aid) && tr.to == Some(bid)));
@@ -240,6 +243,7 @@ pub fn flatten_items(outer: &TrackItem, source_track: &Track, ctx: &mut EditCtx,
         }
         it.start = outer.start + (it.start - s0);
         it.id = ClipId(ctx.alloc());
+        it.reidentify_as_copy();
         it.link = it.link.map(|l| *links.entry(l).or_insert_with(|| ctx.alloc()));
         it.group = None;
         // the outer clip's look carries over: its standard effects follow the inner ones, and its
@@ -248,9 +252,15 @@ pub fn flatten_items(outer: &TrackItem, source_track: &Track, ctx: &mut EditCtx,
         for e in &outer.effects {
             let intrinsic = e.def().is_some_and(|d| d.intrinsic);
             if !intrinsic {
-                it.effects.push(e.clone());
+                let mut e = e.clone();
+                e.reidentify_as_copy();
+                it.effects.push(e);
             } else if take_intrinsics && let Some(slot) = it.effects.iter_mut().find(|x| x.effect == e.effect) {
-                *slot = e.clone();
+                let kept = slot.uid;
+                let mut e = e.clone();
+                e.reidentify_as_copy();
+                e.uid = kept.or(e.uid);
+                *slot = e;
             }
         }
         out.push(it);

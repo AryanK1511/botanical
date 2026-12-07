@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use super::track::{AudioChannels, Marker, Track, TrackItem, TrackKind};
 use super::{
-    Caption, CaptionTrack, ClipId, Deserialize, EffectInstance, FrameRate, MarkerId, MergedClip, MixerStrip, MulticamSource, Serialize, TICKS_PER_SECOND, Tick,
-    TimeRange, TrackId, TransitionId,
+    Caption, CaptionTrack, ClipId, Deserialize, EffectInstance, EntityUid, FrameRate, MarkerId, MergedClip, MixerStrip, MulticamSource, Serialize,
+    TICKS_PER_SECOND, Tick, TimeRange, TrackId, TransitionId,
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -354,6 +354,34 @@ impl Sequence {
             t.check_bounds()?;
         }
         Ok(())
+    }
+
+    /// Mint independent permanent stamps for every entity inside a duplicated sequence.
+    pub fn reidentify_as_copy(&mut self) {
+        for tr in self.video_tracks.iter_mut().chain(&mut self.audio_tracks).chain(&mut self.submix_tracks) {
+            tr.uid = Some(EntityUid::fresh());
+            for it in &mut tr.items {
+                it.reidentify_as_copy();
+            }
+            for trn in &mut tr.transitions {
+                trn.reidentify_as_copy();
+            }
+            for e in &mut tr.effects {
+                e.reidentify_as_copy();
+            }
+        }
+        for mk in &mut self.markers {
+            mk.uid = Some(EntityUid::fresh());
+        }
+        for e in &mut self.master_effects {
+            e.reidentify_as_copy();
+        }
+        for ct in &mut self.caption_tracks {
+            ct.uid = Some(EntityUid::fresh());
+            for c in &mut ct.captions {
+                c.reidentify_as_copy();
+            }
+        }
     }
 }
 

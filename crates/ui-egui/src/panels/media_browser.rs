@@ -654,6 +654,7 @@ fn preview_item(
                 ProjectItem {
                     custom_label_color: None,
                     id: ItemId(id),
+                    uid: None,
                     name: e.name.clone(),
                     label: Label::Iris,
                     kind: ItemKind::Media(Box::new(MediaClip {

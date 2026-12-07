@@ -16,6 +16,7 @@ fn project_with_media_marker(rate: FrameRate) -> (filmcraft_project::Project, fi
             author: String::new(),
             custom_color: None,
             id: MarkerId(1),
+            uid: None,
             start: rate.tick_of(24),
             duration: Tick::ZERO,
             name: "media hit".into(),

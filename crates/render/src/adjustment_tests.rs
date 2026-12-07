@@ -242,6 +242,7 @@ fn transform_shutter_on_an_adjustment_layer_spans_one_sequence_frame() {
 fn dissolve(s: &mut Scene, track: usize, from: Option<ClipId>, to: Option<ClipId>, start: i64) {
     let tr = filmcraft_project::Transition {
         id: filmcraft_project::TransitionId(900 + start as u64),
+        uid: None,
         effect: find_effect("cross_dissolve").unwrap().instance(),
         start: R.tick_of(start),
         duration: R.tick_of(12),
@@ -560,6 +561,7 @@ fn a_push_under_an_adjustment_layer_plans_the_push_then_the_adjustment() {
     for reverse in [false, true] {
         s.p.sequence_mut(s.seq).unwrap().video_tracks[0].transitions = vec![filmcraft_project::Transition {
             id: filmcraft_project::TransitionId(1),
+            uid: None,
             effect: find_effect("push").unwrap().instance(),
             start: R.tick_of(18),
             duration: R.tick_of(12),

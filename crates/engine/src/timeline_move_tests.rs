@@ -787,8 +787,11 @@ fn copy_paste_keeps_clip_transitions() {
         assert_eq!(copies.len(), 1, "pasted clip keeps its crossfade: {:?}", t.transitions);
         let c = copies[0];
         assert_ne!(c.id, orig.id);
+        assert_ne!(c.uid, orig.uid);
+        assert_ne!(c.effect.uid, orig.effect.uid);
+        assert!(c.effect.eq_ignoring_uid(&orig.effect));
         assert_eq!((c.from, c.to), (Some(pasted.id), None));
-        assert_eq!((&c.effect, c.duration, c.align, c.reverse), (&orig.effect, orig.duration, orig.align, orig.reverse));
+        assert_eq!((c.duration, c.align, c.reverse), (orig.duration, orig.align, orig.reverse));
         assert_eq!(c.start, orig.start + at);
     }
 }

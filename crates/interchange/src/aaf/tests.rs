@@ -66,6 +66,7 @@ fn project() -> (Project, ItemId) {
         let q = p.sequence_mut(s).unwrap();
         q.tracks_mut(kind)[0].transitions.push(filmcraft_project::Transition {
             id,
+            uid: None,
             effect: find_effect(eff).unwrap().instance(),
             start: r.tick_of(42),
             duration: r.tick_of(12),

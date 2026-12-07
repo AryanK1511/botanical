@@ -135,6 +135,7 @@ fn cross_dissolve_midpoint() {
     let r = FrameRate::FPS_24;
     let tr = filmcraft_project::Transition {
         id: filmcraft_project::TransitionId(999),
+        uid: None,
         effect: filmcraft_project::find_effect("cross_dissolve").unwrap().instance(),
         start: r.tick_of(18),
         duration: r.tick_of(12),
@@ -235,6 +236,7 @@ fn push_plan_preserves_reference_track_order_and_reverse() {
     }
     s.video_tracks[1].transitions.push(filmcraft_project::Transition {
         id: filmcraft_project::TransitionId(999),
+        uid: None,
         effect: filmcraft_project::find_effect("push").unwrap().instance(),
         start: rate.tick_of(18),
         duration: rate.tick_of(12),
@@ -273,6 +275,7 @@ fn morph_cut_frames_render_on_the_cpu_with_the_morph() {
     let rate = FrameRate::FPS_24;
     p.sequence_mut(seq).unwrap().video_tracks[0].transitions.push(filmcraft_project::Transition {
         id: filmcraft_project::TransitionId(998),
+        uid: None,
         effect: filmcraft_project::find_effect("morph_cut").unwrap().instance(),
         start: rate.tick_of(18),
         duration: rate.tick_of(12),

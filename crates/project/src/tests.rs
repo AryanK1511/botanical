@@ -202,6 +202,8 @@ fn caption_tracks_roundtrip() {
     let mut ct = CaptionTrack::new(id, "Subtitle".into(), CaptionFormat::Cea608);
     ct.captions.push(Caption {
         id: ClipId(p.alloc_id()),
+        uid: Some(EntityUid::fresh()),
+        split_parents: Vec::new(),
         start: Tick(10),
         duration: Tick(TICKS_PER_SECOND),
         text: "Hello\n<i>world</i>".into(),
@@ -419,6 +421,7 @@ fn reassigned_sequence_ids_are_all_new_and_its_references_follow_them() {
         author: String::new(),
         custom_color: None,
         id: MarkerId(id),
+        uid: None,
         start: Tick(0),
         duration: Tick(0),
         name: String::new(),
@@ -438,6 +441,7 @@ fn reassigned_sequence_ids_are_all_new_and_its_references_follow_them() {
     (v[0].group, v[1].group) = (Some(group), Some(group));
     let transition = Transition {
         id: TransitionId(p.alloc_id()),
+        uid: None,
         effect: effect::find_effect("opacity").unwrap().instance(),
         start: rate.tick_of(36),
         duration: rate.tick_of(24),
@@ -450,6 +454,8 @@ fn reassigned_sequence_ids_are_all_new_and_its_references_follow_them() {
     let mut captions = CaptionTrack::new(TrackId(p.alloc_id()), "Subtitle".into(), CaptionFormat::Cea608);
     captions.captions.push(Caption {
         id: ClipId(p.alloc_id()),
+        uid: None,
+        split_parents: Vec::new(),
         start: Tick(0),
         duration: Tick(TICKS_PER_SECOND),
         text: "Hello".into(),
@@ -514,4 +520,161 @@ fn reassigned_sequence_ids_are_all_new_and_its_references_follow_them() {
     assert_eq!((cam.video_track, cam.audio_tracks.as_slice()), (Some(cv.id), [ca.id].as_slice()), "cameras name the copy's tracks");
     assert!(copy.all_tracks().flat_map(|t| &t.items).all(|c| c.item == clip), "clips still play their source item");
     assert_eq!(cam.source, Some(clip), "a camera still names the item it came from");
+}
+
+#[test]
+fn ensure_entity_uids_is_deterministic_idempotent_and_repairs_duplicates() {
+    let (mut p, media, seq) = demo_project();
+    let sub_bin = p.add_bin("B-Roll", None);
+    let _ = sub_bin;
+    let sb_id = BinId(p.alloc_id());
+    p.search_bins.push(SearchBin { id: sb_id, uid: None, name: "Find".into(), query: FindQuery::default() });
+    let rate = p.sequence(seq).unwrap().settings.frame_rate;
+    let range = TimeRange::new(Tick::ZERO, rate.tick_of(24));
+    let mut c1 = p.make_track_item(media, TrackKind::Video, Tick::ZERO, range, rate).unwrap();
+    c1.effects[1].masks.push(Mask::new("M1", MaskPath::rect(0.0, 0.0, 10.0, 10.0)));
+    c1.markers.push(Marker {
+        url: String::new(),
+        author: String::new(),
+        custom_color: None,
+        id: MarkerId(p.alloc_id()),
+        uid: None,
+        start: Tick::ZERO,
+        duration: Tick::ZERO,
+        name: "hit".into(),
+        comment: String::new(),
+        kind: MarkerKind::Comment,
+        color: Label::Green,
+    });
+    let mut c2 = c1.clone();
+    c2.id = ClipId(p.alloc_id());
+    c2.start = rate.tick_of(24);
+    let tr_id = TransitionId(p.alloc_id());
+    let seq_mk = MarkerId(p.alloc_id());
+    let media_mk = MarkerId(p.alloc_id());
+    let ct_id = TrackId(p.alloc_id());
+    let cap_id = ClipId(p.alloc_id());
+    let submix_id = TrackId(p.alloc_id());
+    p.item_mut(media).unwrap().as_media_mut().unwrap().markers.push(Marker {
+        url: String::new(),
+        author: String::new(),
+        custom_color: None,
+        id: media_mk,
+        uid: None,
+        start: Tick::ZERO,
+        duration: Tick::ZERO,
+        name: "m".into(),
+        comment: String::new(),
+        kind: MarkerKind::Comment,
+        color: Label::Green,
+    });
+    let s = p.sequence_mut(seq).unwrap();
+    s.video_tracks[0].items = vec![c1, c2];
+    s.video_tracks[0].transitions.push(Transition {
+        id: tr_id,
+        uid: None,
+        effect: find_effect("cross_dissolve").unwrap().instance(),
+        start: rate.tick_of(18),
+        duration: rate.tick_of(12),
+        from: None,
+        to: None,
+        align: TransitionAlign::CenterAtCut,
+        reverse: false,
+    });
+    s.markers.push(Marker {
+        url: String::new(),
+        author: String::new(),
+        custom_color: None,
+        id: seq_mk,
+        uid: None,
+        start: Tick::ZERO,
+        duration: Tick::ZERO,
+        name: "s".into(),
+        comment: String::new(),
+        kind: MarkerKind::Comment,
+        color: Label::Green,
+    });
+    s.master_effects.push(find_effect("parametric_eq").unwrap().instance());
+    s.submix_tracks.push(Track::new(submix_id, TrackKind::Audio, "Submix".into()));
+    let mut ct = CaptionTrack::new(ct_id, "Sub".into(), CaptionFormat::Subtitle);
+    ct.captions.push(Caption {
+        id: cap_id,
+        uid: None,
+        split_parents: Vec::new(),
+        start: Tick::ZERO,
+        duration: rate.tick_of(24),
+        text: "Hi".into(),
+        speaker: None,
+        cue_id: None,
+        settings: String::new(),
+    });
+    s.caption_tracks.push(ct);
+    p.source_graphics.insert(media, SourceGraphic { layers: vec![graphic::new_text_layer("Title", Vec2::ZERO, 48.0)], meta: None });
+
+    // Strip every stamp as if loaded from a pre-stamp file.
+    let mut legacy = p.clone();
+    legacy.root.uid = None;
+    for child in &mut legacy.root.children {
+        if let BinEntry::Bin(b) = child {
+            b.uid = None;
+        }
+    }
+    legacy.items.values_mut().for_each(|i| i.uid = None);
+    let ls = legacy.sequence_mut(seq).unwrap();
+    for tr in ls.video_tracks.iter_mut().chain(&mut ls.audio_tracks).chain(&mut ls.submix_tracks) {
+        tr.uid = None;
+        for ti in &mut tr.items {
+            ti.uid = None;
+            ti.effects.iter_mut().for_each(|e| {
+                e.uid = None;
+                e.masks.iter_mut().for_each(|m| m.uid = None);
+            });
+        }
+        tr.transitions.iter_mut().for_each(|t| t.effect.uid = None);
+    }
+    ls.master_effects.iter_mut().for_each(|e| e.uid = None);
+    ls.caption_tracks.iter_mut().for_each(|c| c.uid = None);
+    legacy.source_graphics.values_mut().for_each(|sg| sg.layers.iter_mut().for_each(|e| e.uid = None));
+
+    let mut a = legacy.clone();
+    let mut b = legacy;
+    assert!(a.ensure_entity_uids());
+    assert!(b.ensure_entity_uids());
+    // Auto-position parameters contain NaN, so compare the persisted projects.
+    assert_eq!(serde_json::to_value(&a).unwrap(), serde_json::to_value(&b).unwrap(), "backfill must be deterministic");
+    assert!(!a.ensure_entity_uids(), "second pass must be a no-op");
+    assert!(a.root.uid.is_some_and(|u| !u.is_zero()));
+    assert!(a.search_bins[0].uid.is_some());
+    assert!(a.source_graphics[&media].layers[0].uid.is_some());
+    assert!(a.sequence(seq).unwrap().master_effects[0].uid.is_some());
+    assert!(a.sequence(seq).unwrap().submix_tracks[0].uid.is_some());
+
+    // Hostile duplicate clip stamp & zero stamp are repaired, while split-shared effect/mask/marker stamps across two clips stay intact.
+    let shared_eff = EntityUid::fresh();
+    let shared_mask = EntityUid::fresh();
+    let shared_mk = EntityUid::fresh();
+    let dup_clip = EntityUid::fresh();
+    {
+        let s = a.sequence_mut(seq).unwrap();
+        s.video_tracks[0].items[0].uid = Some(dup_clip);
+        s.video_tracks[0].items[1].uid = Some(dup_clip);
+        for ti in &mut s.video_tracks[0].items {
+            ti.effects[1].uid = Some(shared_eff);
+            ti.effects[1].masks[0].uid = Some(shared_mask);
+            ti.markers[0].uid = Some(shared_mk);
+        }
+        s.caption_tracks[0].captions[0].uid = Some(EntityUid([0; 16]));
+    }
+    assert!(a.ensure_entity_uids());
+    let s = a.sequence(seq).unwrap();
+    assert_eq!(s.video_tracks[0].items[0].uid, Some(dup_clip));
+    assert_ne!(s.video_tracks[0].items[1].uid, Some(dup_clip));
+    assert!(s.caption_tracks[0].captions[0].uid.is_some_and(|u| !u.is_zero()));
+    assert_eq!(s.video_tracks[0].items[0].effects[1].uid, Some(shared_eff));
+    assert_eq!(s.video_tracks[0].items[1].effects[1].uid, Some(shared_eff));
+    assert_eq!(s.video_tracks[0].items[0].effects[1].masks[0].uid, Some(shared_mask));
+    assert_eq!(s.video_tracks[0].items[1].effects[1].masks[0].uid, Some(shared_mask));
+    assert_eq!(s.video_tracks[0].items[0].markers[0].uid, Some(shared_mk));
+    assert_eq!(s.video_tracks[0].items[1].markers[0].uid, Some(shared_mk));
+    assert!(!a.ensure_entity_uids());
 }

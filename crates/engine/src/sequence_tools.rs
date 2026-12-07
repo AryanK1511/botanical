@@ -624,6 +624,7 @@ fn make_subsequence(s: &mut Session, p: &Value) -> Result<Value> {
                     if inside && from != Some(None) && to != Some(None) {
                         let mut t = trn.clone();
                         t.id = filmcraft_project::TransitionId(pr.alloc_id());
+                        t.reidentify_as_copy();
                         t.from = from.flatten();
                         t.to = to.flatten();
                         t.start -= offset;
@@ -721,6 +722,7 @@ pub(crate) fn place_sequence_clips(s: &mut Session, placement: crate::commands::
                     if trn.start >= range.start && trn.end() <= range.end() && from != Some(None) && to != Some(None) {
                         let mut t = trn.clone();
                         t.id = filmcraft_project::TransitionId(p.alloc_id());
+                        t.reidentify_as_copy();
                         (t.from, t.to) = (from.flatten(), to.flatten());
                         t.start = at + (t.start - range.start);
                         transitions.push((kind, lane, t));
@@ -1130,7 +1132,19 @@ fn add_marker(s: &mut Session, input: MarkerInput<'_>) -> Result<MarkerId> {
     let author = crate::commands::marker_author_p(params, cmd)?.unwrap_or_default();
     s.edit_sequence(label, |q, ctx, _| {
         let id = MarkerId(ctx.alloc());
-        q.markers.push(Marker { url: String::new(), author, custom_color, id, start, duration, name, comment, kind, color });
+        q.markers.push(Marker {
+            url: String::new(),
+            author,
+            custom_color,
+            id,
+            uid: Some(filmcraft_project::EntityUid::fresh()),
+            start,
+            duration,
+            name,
+            comment,
+            kind,
+            color,
+        });
         q.markers.sort_by_key(|m| m.start);
         Ok(id)
     })

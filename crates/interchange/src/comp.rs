@@ -647,6 +647,7 @@ fn marker_in(b: &mut Builder, m: &CMarker) -> Marker {
         author: String::new(),
         custom_color: None,
         id: MarkerId(b.alloc()),
+        uid: Some(filmcraft_project::EntityUid::fresh()),
         start: m.start,
         duration: m.duration,
         name: m.name.clone(),
@@ -932,6 +933,7 @@ fn build_track(b: &mut Builder, track: &mut Track, kind: TrackKind, t: &CTrack, 
         };
         transitions.push(Transition {
             id: TransitionId(b.alloc()),
+            uid: Some(filmcraft_project::EntityUid::fresh()),
             effect,
             start,
             duration: len,

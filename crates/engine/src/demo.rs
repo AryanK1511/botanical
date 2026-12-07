@@ -174,6 +174,7 @@ fn build_demo(pool: &MediaPool) -> Option<(Project, ItemId)> {
     let tr_len = r.tick_of(24);
     let mk = |id: u64, eff: &str, from: Option<filmcraft_project::ClipId>, to: Option<filmcraft_project::ClipId>, start: Tick| Transition {
         id: TransitionId(id),
+        uid: Some(filmcraft_project::EntityUid::fresh()),
         effect: crate::presets::effect_instance(eff),
         start,
         duration: tr_len,
@@ -192,6 +193,7 @@ fn build_demo(pool: &MediaPool) -> Option<(Project, ItemId)> {
     s.video_tracks[0].transitions = trs;
     s.audio_tracks[0].transitions.push(Transition {
         id: TransitionId(900_010),
+        uid: Some(filmcraft_project::EntityUid::fresh()),
         effect: crate::presets::effect_instance("constant_power"),
         start: cut(1) - tr_len.mul_ratio(1, 2),
         duration: tr_len,
@@ -212,6 +214,7 @@ fn build_demo(pool: &MediaPool) -> Option<(Project, ItemId)> {
             author: String::new(),
             custom_color: None,
             id: MarkerId(800_000 + i as u64),
+            uid: Some(filmcraft_project::EntityUid::fresh()),
             start: r.snap(Tick::from_seconds_f64(*sec)),
             duration: Tick::ZERO,
             name: name.to_string(),

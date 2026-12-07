@@ -39,6 +39,8 @@ impl Fx {
         TrackItem {
             custom_label_color: None,
             id: ClipId(self.next),
+            uid: Some(filmcraft_project::EntityUid::fresh()),
+            split_parents: Vec::new(),
             item: ItemId(1),
             name: format!("c{}", self.next),
             label: Label::Iris,
@@ -295,6 +297,8 @@ fn ripple_delete_sync_locked_caption_tracks() {
 
     fx.seq.caption_track_mut(c_locked).unwrap().captions.push(Caption {
         id: ClipId(50001),
+        uid: None,
+        split_parents: Vec::new(),
         start: f(15),
         duration: f(10),
         text: "locked".into(),
@@ -304,6 +308,8 @@ fn ripple_delete_sync_locked_caption_tracks() {
     });
     fx.seq.caption_track_mut(c_unsynced).unwrap().captions.push(Caption {
         id: ClipId(50002),
+        uid: None,
+        split_parents: Vec::new(),
         start: f(15),
         duration: f(10),
         text: "unsynced".into(),
@@ -648,6 +654,7 @@ fn ripple_trim_group_takes_a_split_edit_along() {
     }
     fx.seq.track_mut(a1).unwrap().transitions = vec![Transition {
         id: TransitionId(1),
+        uid: None,
         effect: filmcraft_project::find_effect("cross_dissolve").unwrap().instance(),
         start: f(4),
         duration: f(4),
@@ -708,6 +715,7 @@ fn transitions_stay_on_their_cuts() {
     let c = fx.put(v1, 20, 10, 10);
     let cross = |id, start, from, to| Transition {
         id: TransitionId(id),
+        uid: None,
         effect: filmcraft_project::find_effect("cross_dissolve").unwrap().instance(),
         start: f(start),
         duration: f(4),
@@ -753,6 +761,7 @@ fn fades_follow_a_regular_trim() {
     let a = fx.put(v1, 10, 20, 10);
     let fade = |id, start, from, to| Transition {
         id: TransitionId(id),
+        uid: None,
         effect: filmcraft_project::find_effect("cross_dissolve").unwrap().instance(),
         start: f(start),
         duration: f(6),
@@ -782,6 +791,7 @@ fn fades_follow_a_non_ripple_speed_change() {
     let a = fx.put(v1, 0, 100, 0);
     fx.seq.track_mut(v1).unwrap().transitions = vec![Transition {
         id: TransitionId(1),
+        uid: None,
         effect: filmcraft_project::find_effect("cross_dissolve").unwrap().instance(),
         start: f(90),
         duration: f(10),
@@ -809,6 +819,7 @@ fn a_transition_stays_within_its_clips_after_a_regular_trim_or_speed_change() {
         let b = fx.put(v1, 10, 10, 10);
         fx.seq.track_mut(v1).unwrap().transitions = vec![Transition {
             id: TransitionId(1),
+            uid: None,
             effect: filmcraft_project::find_effect("cross_dissolve").unwrap().instance(),
             start: f(8),
             duration: f(4),
@@ -844,6 +855,7 @@ fn a_regular_trim_shortens_a_transition_longer_than_its_clips() {
     let b = fx.put(v1, 2, 10, 10);
     fx.seq.track_mut(v1).unwrap().transitions = vec![Transition {
         id: TransitionId(1),
+        uid: None,
         effect: filmcraft_project::find_effect("cross_dissolve").unwrap().instance(),
         start: f(0),
         duration: f(4),
@@ -871,6 +883,7 @@ fn orphan_transitions_are_ones_whose_clips_are_gone_or_apart() {
     let c = fx.put(v1, 25, 10, 0);
     let tr = |id, from, to| Transition {
         id: TransitionId(id),
+        uid: None,
         effect: filmcraft_project::find_effect("cross_dissolve").unwrap().instance(),
         start: f(8),
         duration: f(4),
@@ -901,6 +914,7 @@ fn transitions_travel_with_moved_clips() {
     let c = fx.put(v1, 20, 10, 10);
     let tr = |id, start, from, to| Transition {
         id: TransitionId(id),
+        uid: None,
         effect: filmcraft_project::find_effect("cross_dissolve").unwrap().instance(),
         start: f(start),
         duration: f(4),
@@ -1243,6 +1257,7 @@ fn roll_keeps_the_transition_on_its_clips() {
     let b = fx.put(v1, 10, 10, 10);
     fx.seq.track_mut(v1).unwrap().transitions = vec![Transition {
         id: TransitionId(1),
+        uid: None,
         effect: filmcraft_project::find_effect("cross_dissolve").unwrap().instance(),
         start: f(8),
         duration: f(4),
@@ -1278,6 +1293,7 @@ fn edits_that_move_a_cut_keep_its_transition_on_its_clips() {
         fx.put(v1, 20, 10, 10);
         fx.seq.track_mut(v1).unwrap().transitions = vec![Transition {
             id: TransitionId(1),
+            uid: None,
             effect: filmcraft_project::find_effect("cross_dissolve").unwrap().instance(),
             start: f(6),
             duration: f(4),
@@ -1312,6 +1328,7 @@ fn a_ripple_trim_of_the_second_clips_end_keeps_the_transition_within_it() {
     let b = fx.put(v1, 10, 10, 10);
     fx.seq.track_mut(v1).unwrap().transitions = vec![Transition {
         id: TransitionId(1),
+        uid: None,
         effect: filmcraft_project::find_effect("cross_dissolve").unwrap().instance(),
         start: f(8),
         duration: f(4),
@@ -1376,6 +1393,8 @@ fn trim_caption_shorter_than_min_duration_does_not_cross_bounds() {
         for (id, start) in [(1, 0), (2, 1000)] {
             tr.captions.push(Caption {
                 id: ClipId(id),
+                uid: None,
+                split_parents: Vec::new(),
                 start: Tick(start),
                 duration: Tick(1000),
                 text: "x".into(),

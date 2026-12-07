@@ -462,6 +462,7 @@ mod tests {
         for reverse in [false, true] {
             p.sequence_mut(seq).unwrap().video_tracks[0].transitions = vec![filmcraft_project::Transition {
                 id: filmcraft_project::TransitionId(1),
+                uid: None,
                 effect: filmcraft_project::find_effect("push").unwrap().instance(),
                 start: rate.tick_of(18),
                 duration: rate.tick_of(12),
@@ -622,6 +623,7 @@ mod tests {
         for (id, reverse) in [("push", false), ("push", true)] {
             p.sequence_mut(seq).unwrap().video_tracks[0].transitions = vec![filmcraft_project::Transition {
                 id: filmcraft_project::TransitionId(1),
+                uid: None,
                 effect: filmcraft_project::find_effect(id).unwrap().instance(),
                 start: rate.tick_of(18),
                 duration: rate.tick_of(12),
@@ -710,6 +712,7 @@ mod tests {
             }
             project.sequence_mut(seq).unwrap().video_tracks[1].transitions = vec![Transition {
                 id: TransitionId(1),
+                uid: None,
                 effect: effect.clone(),
                 start: rate.tick_of(start),
                 duration: rate.tick_of(length),

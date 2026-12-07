@@ -118,6 +118,7 @@ pub fn transition(
     let t = &mut p.sequence_mut(seq).unwrap().tracks_mut(track.0)[track.1];
     t.transitions.push(Transition {
         id,
+        uid: None,
         effect: find_effect(effect).unwrap().instance(),
         start: rate.tick_of(frames.start),
         duration: rate.tick_of(frames.end - frames.start),

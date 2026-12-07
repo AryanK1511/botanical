@@ -221,6 +221,8 @@ mod tests {
         TrackItem {
             custom_label_color: None,
             id: ClipId(id),
+            uid: None,
+            split_parents: Vec::new(),
             item: ItemId(1),
             name: format!("c{id}"),
             label: Label::Iris,
@@ -254,6 +256,7 @@ mod tests {
         let effect = find_effect("opacity").unwrap().instance();
         Transition {
             id: TransitionId(id),
+            uid: None,
             effect,
             start: f(start),
             duration: f(dur),

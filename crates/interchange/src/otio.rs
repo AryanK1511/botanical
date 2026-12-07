@@ -635,7 +635,17 @@ impl Imp<'_, '_> {
                 TransitionAlign::CenterAtCut
             });
             let reverse = meta.and_then(|m| m.get("reverse")).and_then(Value::as_bool).unwrap_or(false);
-            track.transitions.push(Transition { id: TransitionId(self.b.alloc()), effect, start: cut - inn, duration: inn + out, from, to, align, reverse });
+            track.transitions.push(Transition {
+                id: TransitionId(self.b.alloc()),
+                uid: Some(filmcraft_project::EntityUid::fresh()),
+                effect,
+                start: cut - inn,
+                duration: inn + out,
+                from,
+                to,
+                align,
+                reverse,
+            });
         }
         track.sort();
         seq.tracks_mut(kind).push(track);
@@ -881,6 +891,7 @@ impl Imp<'_, '_> {
                 author: meta.and_then(|x| x.get("author")).and_then(Value::as_str).unwrap_or("").to_string(),
                 custom_color: meta.and_then(|x| x.get("custom_color")).and_then(|c| c.as_str()).and_then(filmcraft_project::HexColor::parse),
                 id: MarkerId(self.b.alloc()),
+                uid: Some(filmcraft_project::EntityUid::fresh()),
                 start,
                 duration,
                 name: name_of(m),

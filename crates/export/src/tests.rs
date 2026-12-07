@@ -249,6 +249,8 @@ fn caption_burn_in_h264_ffmpeg_oracle() {
     ct.style.background = false;
     ct.captions.push(filmcraft_project::Caption {
         id: cid,
+        uid: None,
+        split_parents: Vec::new(),
         start: Tick::ZERO,
         duration: r.tick_of(24),
         text: "BURNED IN".into(),

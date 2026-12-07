@@ -146,6 +146,8 @@ fn importing_a_project_remaps_the_editable_relationships_between_sequences_and_a
     let mut captions = CaptionTrack::new(TrackId(source.alloc_id()), "Captions".into(), Default::default());
     captions.captions.push(Caption {
         id: filmcraft_project::ClipId(source.alloc_id()),
+        uid: None,
+        split_parents: Vec::new(),
         start: Tick::ZERO,
         duration: span.duration,
         text: "A caption".into(),
@@ -177,6 +179,7 @@ fn importing_a_project_remaps_the_editable_relationships_between_sequences_and_a
     grade.param_mut("temperature").unwrap().keyframes.push(Keyframe::new(rate.tick_of(4), ParamValue::Float(38.0)));
     let transition = Transition {
         id: TransitionId(source.alloc_id()),
+        uid: None,
         effect: find_effect("cross_dissolve").unwrap().instance(),
         start: rate.tick_of(22),
         duration: rate.tick_of(4),

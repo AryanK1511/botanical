@@ -122,6 +122,7 @@ impl Builder {
         self.next_transition += 1;
         let tr = Transition {
             id,
+            uid: None,
             effect: find_effect(effect).unwrap_or_else(|| panic!("no transition {effect}")).instance(),
             start: RATE.tick_of(cut - dur / 2),
             duration: RATE.tick_of(dur),

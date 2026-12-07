@@ -213,6 +213,8 @@ fn captions_inside_a_nest_are_part_of_its_picture() {
     let mut track = CaptionTrack::new(TrackId(9001), "Subtitles".into(), CaptionFormat::Subtitle);
     track.captions.push(Caption {
         id: ClipId(9002),
+        uid: None,
+        split_parents: Vec::new(),
         start: Tick::ZERO,
         duration: Tick(TICKS_PER_SECOND),
         text: "NESTED".into(),
@@ -248,6 +250,8 @@ fn captions_inside_a_nest_are_part_of_its_picture() {
     let mut outer_track = CaptionTrack::new(TrackId(9003), "Outer".into(), CaptionFormat::Subtitle);
     outer_track.captions.push(Caption {
         id: ClipId(9004),
+        uid: None,
+        split_parents: Vec::new(),
         start: Tick::ZERO,
         duration: Tick(TICKS_PER_SECOND),
         text: "OUTER".into(),
@@ -393,6 +397,8 @@ fn a_transformed_nest_keeps_captions_at_its_held_source_time() {
     let mut captions = CaptionTrack::new(TrackId(9901), "Nested".into(), CaptionFormat::Subtitle);
     captions.captions.push(Caption {
         id: ClipId(9902),
+        uid: None,
+        split_parents: Vec::new(),
         start: Tick::ZERO,
         duration: Tick(TICKS_PER_SECOND),
         text: "HELD".into(),

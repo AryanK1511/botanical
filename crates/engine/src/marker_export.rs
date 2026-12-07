@@ -137,6 +137,7 @@ mod tests {
             author: String::new(),
             custom_color: None,
             id: MarkerId(id),
+            uid: None,
             start,
             duration,
             name: name.into(),

@@ -36,6 +36,8 @@ fn clip(id: u64, start: f64, dur: f64, src_in: f64) -> TrackItem {
     TrackItem {
         custom_label_color: None,
         id: ClipId(id),
+        uid: None,
+        split_parents: Vec::new(),
         item: MEDIA,
         name: "interview".into(),
         label: Label::Iris,

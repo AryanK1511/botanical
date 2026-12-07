@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BinId, ItemId, ItemKind, MediaRef, Project, ProjectItem};
+use crate::{BinId, EntityUid, ItemId, ItemKind, MediaRef, Project, ProjectItem};
 
 /// How a row compares the column text with the search text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +84,8 @@ pub struct FindQuery {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SearchBin {
     pub id: BinId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<EntityUid>,
     pub name: String,
     pub query: FindQuery,
 }

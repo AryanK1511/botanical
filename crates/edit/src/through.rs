@@ -7,7 +7,7 @@
 //!   ▸ Go to Gap).
 //! - [`clip_item_to`] trims a copy of an item to a time range (Make Subsequence).
 
-use filmcraft_project::{ClipId, Sequence, Track, TrackId, TrackItem};
+use filmcraft_project::{ClipId, EntityUid, Sequence, Track, TrackId, TrackItem};
 use filmcraft_time::{Tick, TimeRange};
 
 use crate::remove_orphan_transitions;
@@ -24,7 +24,8 @@ pub fn is_through_edit(a: &TrackItem, b: &TrackItem) -> bool {
     }
     if a.enabled != b.enabled
         || a.gain_db != b.gain_db
-        || a.effects != b.effects
+        || a.effects.len() != b.effects.len()
+        || !a.effects.iter().zip(&b.effects).all(|(x, y)| x.eq_ignoring_uid(y))
         || a.scale_to_frame != b.scale_to_frame
         || a.hold_filters != b.hold_filters
         || a.time_interpolation != b.time_interpolation
@@ -91,7 +92,10 @@ pub fn join_through_edits_where(seq: &mut Sequence, wanted: impl Fn(ClipId, Clip
             }
             let (aid, bid) = (a.id, b.id);
             let (dur, b_source_in) = (b.duration, b.source_in);
+            let b_uid = b.uid;
+            let b_parents = b.split_parents.clone();
             let left = &mut tr.items[i];
+            merge_split_lineage(left, b_uid, &b_parents);
             left.duration += dur;
             if left.reverse {
                 // reversed: the right piece shows the earlier media
@@ -112,6 +116,23 @@ pub fn join_through_edits_where(seq: &mut Sequence, wanted: impl Fn(ClipId, Clip
         remove_orphan_transitions(tr);
     }
     n
+}
+
+/// Update `left`'s stamp and lineage when absorbing `right` in a through-edit join.
+/// Restores the shared immediate split parent on an exact sibling heal; otherwise keeps `left.uid`
+/// and appends any unseen stamps from `right`.
+pub(crate) fn merge_split_lineage(left: &mut TrackItem, right_uid: Option<EntityUid>, right_parents: &[EntityUid]) {
+    if left.split_parents.last().is_some() && left.split_parents.last() == right_parents.last() {
+        if let Some(parent) = left.split_parents.pop() {
+            left.uid = Some(parent);
+        }
+    } else {
+        for p in right_parents.iter().copied().chain(right_uid) {
+            if Some(p) != left.uid && !left.split_parents.contains(&p) {
+                left.split_parents.push(p);
+            }
+        }
+    }
 }
 
 /// Start times of the gaps on one track: empty time from 0 or from the end of an item up to the
@@ -163,6 +184,7 @@ pub fn clip_item_to(it: &TrackItem, range: TimeRange) -> Option<TrackItem> {
     }
     c.start = a;
     c.duration = b - a;
+    c.reidentify_as_copy();
     Some(c)
 }
 
@@ -176,6 +198,8 @@ mod tests {
         TrackItem {
             custom_label_color: None,
             id: ClipId(id),
+            uid: Some(EntityUid::fresh()),
+            split_parents: Vec::new(),
             item: ItemId(1),
             name: "c".into(),
             label: Label::Iris,
@@ -299,5 +323,88 @@ mod tests {
         let c = clip_item_to(&r, TimeRange::from_bounds(Tick(120), Tick(150))).unwrap();
         assert_eq!(c.source_time_at(Tick(130)), r.source_time_at(Tick(130)));
         assert!(clip_item_to(&it, TimeRange::from_bounds(Tick(0), Tick(100))).is_none());
+    }
+
+    #[test]
+    fn multi_level_split_and_join_track_lineage_and_share_child_stamps() {
+        use filmcraft_project::{Marker, MarkerId, MarkerKind, Mask, MaskPath};
+        let mut a = item(10, 0, 120, 500);
+        let mut fx = filmcraft_project::find_effect("opacity").unwrap().instance();
+        fx.masks.push(Mask::new("Mask (1)", MaskPath::rect(0.0, 0.0, 10.0, 10.0)));
+        let fx_uid = fx.uid;
+        let mask_uid = fx.masks[0].uid;
+        let mk_uid = Some(EntityUid::fresh());
+        a.effects.push(fx);
+        a.markers.push(Marker {
+            url: String::new(),
+            author: String::new(),
+            custom_color: None,
+            id: MarkerId(1),
+            uid: mk_uid,
+            start: Tick(10),
+            duration: Tick::ZERO,
+            name: "m".into(),
+            comment: String::new(),
+            kind: MarkerKind::Comment,
+            color: Label::Green,
+        });
+        let uid_a = a.uid.unwrap();
+        let mut q = seq_with(vec![a]);
+        let mut n = 1000;
+
+        // First split: A -> B, C
+        razor(&mut q, &[], Tick(40), &mut ctx(&mut n));
+        let (b, c) = (&q.video_tracks[0].items[0], &q.video_tracks[0].items[1]);
+        let (uid_b, uid_c) = (b.uid.unwrap(), c.uid.unwrap());
+        assert_ne!(uid_b, uid_a);
+        assert_ne!(uid_c, uid_a);
+        assert_ne!(uid_b, uid_c);
+        assert_eq!(b.split_parents, vec![uid_a]);
+        assert_eq!(c.split_parents, vec![uid_a]);
+
+        // Second split: C -> D, E
+        razor(&mut q, &[], Tick(80), &mut ctx(&mut n));
+        let items = &q.video_tracks[0].items;
+        let (b, d, e) = (&items[0], &items[1], &items[2]);
+        assert_eq!(b.split_parents, vec![uid_a]);
+        assert_eq!(d.split_parents, vec![uid_a, uid_c]);
+        assert_eq!(e.split_parents, vec![uid_a, uid_c]);
+        assert_ne!(d.uid, e.uid);
+        // Effects, masks, and clip markers retain identical stamps across all split descendants.
+        for piece in [b, d, e] {
+            assert_eq!(piece.effects[0].uid, fx_uid);
+            assert_eq!(piece.effects[0].masks[0].uid, mask_uid);
+            assert_eq!(piece.markers[0].uid, mk_uid);
+        }
+
+        // Heal D + E -> restores C ([A]), then heal B + C -> restores A ([]).
+        let e_id = e.id;
+        assert_eq!(join_through_edits(&mut q, &[e_id]), 1);
+        assert_eq!(q.video_tracks[0].items[1].uid, Some(uid_c));
+        assert_eq!(q.video_tracks[0].items[1].split_parents, vec![uid_a]);
+        assert_eq!(join_through_edits(&mut q, &[]), 1);
+        assert_eq!(q.video_tracks[0].items[0].uid, Some(uid_a));
+        assert!(q.video_tracks[0].items[0].split_parents.is_empty());
+    }
+
+    #[test]
+    fn through_edit_ignores_effect_uids_and_clip_item_to_reidentifies() {
+        let mut x = item(10, 0, 50, 100);
+        let mut y = item(11, 50, 50, 150);
+        x.effects.push(filmcraft_project::find_effect("gaussian_blur").unwrap().instance());
+        y.effects.push(filmcraft_project::find_effect("gaussian_blur").unwrap().instance());
+        assert_ne!(x.effects[0].uid, y.effects[0].uid);
+        let (uid_x, uid_y) = (x.uid.unwrap(), y.uid.unwrap());
+        let mut q = seq_with(vec![x.clone(), y]);
+        assert_eq!(through_edits(&q).len(), 1);
+        assert_eq!(join_through_edits(&mut q, &[]), 1);
+        assert_eq!(q.video_tracks[0].items[0].uid, Some(uid_x));
+        assert_eq!(q.video_tracks[0].items[0].split_parents, vec![uid_y]);
+
+        // clip_item_to creates an independent copy with fresh stamps and cleared lineage.
+        let copy = clip_item_to(&q.video_tracks[0].items[0], TimeRange::from_bounds(Tick(10), Tick(40))).unwrap();
+        assert_ne!(copy.uid, q.video_tracks[0].items[0].uid);
+        assert!(copy.split_parents.is_empty());
+        assert_ne!(copy.effects[0].uid, x.effects[0].uid);
     }
 }

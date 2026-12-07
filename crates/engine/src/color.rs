@@ -461,12 +461,11 @@ fn apply_preset(s: &mut Session, p: &Value) -> Result<Value> {
     if clips.is_empty() {
         return Err(bad(cmd, "select clips first"));
     }
-    let inst = preset.instance();
     let n = s.edit_sequence(&format!("Apply {}", preset.name), |q, _, _| {
         let mut n = 0;
         for t in q.video_tracks.iter_mut() {
             for it in t.items.iter_mut().filter(|i| clips.contains(&i.id)) {
-                it.effects.push(inst.clone());
+                it.effects.push(preset.instance());
                 n += 1;
             }
         }
