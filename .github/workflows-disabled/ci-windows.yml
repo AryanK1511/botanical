@@ -37,7 +37,7 @@ jobs:
       # can break only Windows).
       paths: |
         .github/workflows/ci-windows.yml
-        apps/filmcraft/*
+        apps/botanical/*
         crates/platform/*
         crates/media/*
         crates/engine/src/autosave*

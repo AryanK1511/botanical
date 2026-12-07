@@ -4,7 +4,7 @@
 //!   listed same-layer edges, L0 codec crates depend on `bitstream` only, no UI/OS crates below L5).
 //! - `wasm`: `cargo check --target wasm32-unknown-unknown` for every crate in L0–L4, the egui UI
 //!   and the web app.
-//! - `web [--dev] [--serve PORT]`: build the web app (`apps/filmcraft-web`) into
+//! - `web [--dev] [--serve PORT]`: build the web app (`apps/botanical-web`) into
 //!   `<target>/web/dist` with `wasm-bindgen` (docs/web.md); `--serve` serves it on localhost.
 //! - `assets`: every asset file (image, icon, font, LUT, audio, video…) has a complete
 //!   `<file>.attribution` sidecar and an entry in `ATTRIBUTION.md` (standards/clean-room.md).
@@ -317,7 +317,7 @@ fn web(args: &[String]) -> Result<(), String> {
         }
         format!("{h:016x}")
     };
-    let web = std::path::Path::new("apps/filmcraft-web/web");
+    let web = std::path::Path::new("apps/botanical-web/web");
     for e in std::fs::read_dir(web).map_err(|e| e.to_string())?.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
         if name == "index.html" {

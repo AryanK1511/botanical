@@ -79,6 +79,8 @@ pub(crate) struct Projects {
     focus_new_folder: bool,
     rename_draft: Option<(String, String)>,
     focus_rename: bool,
+    delete_target: Option<(String, String)>,
+    focus_cancel: bool,
     thumbs: HashMap<String, CachedThumb>,
     editor_epoch: u64,
     pub(crate) editor_available: bool,
@@ -110,6 +112,8 @@ impl Default for Projects {
             focus_new_folder: false,
             rename_draft: None,
             focus_rename: false,
+            delete_target: None,
+            focus_cancel: false,
             thumbs: HashMap::new(),
             editor_epoch: 0,
             editor_available: false,
@@ -261,11 +265,11 @@ enum Action {
     NewProject,
     OpenProject(String),
     OpenFolder(String),
-    ExportProject(String),
     ImportProject,
     ChooseFolder,
     PromptNewFolder,
     PromptRename(String, String),
+    PromptDelete(String, String),
     Refresh,
 }
 
@@ -319,7 +323,6 @@ pub(crate) fn show(app: &mut FilmcraftApp, ui: &mut Ui, rect: Rect) {
         Some(Action::OpenFolder(folder)) => {
             app.projects.current_folder = folder;
         }
-        Some(Action::ExportProject(path)) => invoke(app, &ctx, "app.projects.export", json!({"path": path})),
         Some(Action::ImportProject) => invoke(app, &ctx, "app.projects.import", json!({})),
         Some(Action::ChooseFolder) => invoke(app, &ctx, "app.projects.chooseFolder", json!({})),
         Some(Action::PromptNewFolder) => {
@@ -329,6 +332,10 @@ pub(crate) fn show(app: &mut FilmcraftApp, ui: &mut Ui, rect: Rect) {
         Some(Action::PromptRename(path, current)) => {
             app.projects.rename_draft = Some((path, current));
             app.projects.focus_rename = true;
+        }
+        Some(Action::PromptDelete(path, name)) => {
+            app.projects.delete_target = Some((path, name));
+            app.projects.focus_cancel = true;
         }
         Some(Action::Refresh) => refresh(app),
         None => {}
@@ -1054,27 +1061,35 @@ fn project_card(app: &mut FilmcraftApp, ui: &mut Ui, index: usize, c: &CardCtx<'
     }
     app.auto.add_response(&format!("{}.{index}", c.prefix), &resp, &name);
 
+    project_actions(ui, &resp, path, name, c.is_recent, &mut app.auto)
+}
+
+fn project_actions(ui: &Ui, resp: &egui::Response, path: String, name: String, recent: bool, auto: &mut crate::automation::Registry) -> Option<Action> {
     let mut action = None;
-    let activated = resp.clicked() || (resp.has_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter)));
-    if activated {
+    if resp.clicked() || (resp.has_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter))) {
         action = Some(Action::OpenProject(path.clone()));
     }
-
+    if !recent && resp.has_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Delete)) {
+        action = Some(Action::PromptDelete(path.clone(), name.clone()));
+    }
     resp.context_menu(|ui| {
         if ui.button(tl!("Open")).clicked() {
             action = Some(Action::OpenProject(path.clone()));
             ui.close();
         }
-        if !c.is_recent && ui.button(tl!("Rename…")).clicked() {
+        if !recent && ui.button(tl!("Rename…")).clicked() {
             action = Some(Action::PromptRename(path.clone(), name.clone()));
             ui.close();
         }
-        if ui.button(tl!("Export…")).clicked() {
-            action = Some(Action::ExportProject(path.clone()));
-            ui.close();
+        if !recent {
+            let delete = ui.button(tl!("Delete Project…"));
+            auto.add_response("projects.delete.menu", &delete, tl!("Delete Project…"));
+            if delete.clicked() {
+                action = Some(Action::PromptDelete(path.clone(), name.clone()));
+                ui.close();
+            }
         }
     });
-
     action
 }
 
@@ -1267,25 +1282,7 @@ fn project_list_row(app: &mut FilmcraftApp, ui: &mut Ui, index: usize, row_i: us
     }
     app.auto.add_response(&format!("{}.{index}", c.prefix), &resp, &name);
 
-    let mut action = None;
-    if resp.clicked() || (resp.has_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter))) {
-        action = Some(Action::OpenProject(path.clone()));
-    }
-    resp.context_menu(|ui| {
-        if ui.button(tl!("Open")).clicked() {
-            action = Some(Action::OpenProject(path.clone()));
-            ui.close();
-        }
-        if !c.is_recent && ui.button(tl!("Rename…")).clicked() {
-            action = Some(Action::PromptRename(path.clone(), name.clone()));
-            ui.close();
-        }
-        if ui.button(tl!("Export…")).clicked() {
-            action = Some(Action::ExportProject(path.clone()));
-            ui.close();
-        }
-    });
-    action
+    project_actions(ui, &resp, path, name, c.is_recent, &mut app.auto)
 }
 
 fn draw_list_row_bg(painter: &egui::Painter, rect: Rect, row_i: usize, hovered: bool, focused: bool, t: Tokens) {
@@ -1308,41 +1305,6 @@ fn footer_bar(app: &mut FilmcraftApp, ui: &mut Ui, rect: Rect, t: Tokens) -> Opt
     let mut row = ui.new_child(UiBuilder::new().id_salt("projects-footer").max_rect(inner).layout(Layout::left_to_right(Align::Center)));
     row.spacing_mut().item_spacing.x = 10.0;
 
-    let exportable: Vec<(String, String)> =
-        app.projects.listing.projects.iter().chain(app.projects.listing.recent.iter()).map(|e| (e.name.clone(), e.path.clone())).collect();
-    let export_resp = pill_button(&mut row, &mut app.auto, "projects.export", tl!("Export"), !exportable.is_empty(), t);
-    let export_popup = egui::Id::unique("projects-export-popup");
-    if export_resp.clicked() {
-        if exportable.len() == 1 {
-            action = Some(Action::ExportProject(exportable[0].1.clone()));
-        } else {
-            let open = ui.ctx().data(|d| d.get_temp::<bool>(export_popup).unwrap_or(false));
-            ui.ctx().data_mut(|d| d.insert_temp(export_popup, !open));
-        }
-    }
-    if ui.ctx().data(|d| d.get_temp::<bool>(export_popup).unwrap_or(false)) {
-        let popup_h = (exportable.len() as f32 * 26.0 + 16.0).min(240.0);
-        let anchor = pos2(export_resp.rect.min.x, (export_resp.rect.min.y - popup_h - 6.0).max(8.0));
-        let area = egui::Area::new(export_popup.with("area")).order(egui::Order::Foreground).fixed_pos(anchor).show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_min_width(200.0);
-                egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                    ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
-                        for (name, path) in &exportable {
-                            if ui.button(name).clicked() {
-                                action = Some(Action::ExportProject(path.clone()));
-                                ui.ctx().data_mut(|d| d.insert_temp(export_popup, false));
-                            }
-                        }
-                    });
-                });
-            });
-        });
-        if area.response.clicked_elsewhere() && !export_resp.clicked() {
-            ui.ctx().data_mut(|d| d.insert_temp(export_popup, false));
-        }
-    }
-
     if pill_button(&mut row, &mut app.auto, "projects.import", tl!("Import"), true, t).clicked() {
         action = Some(Action::ImportProject);
     }
@@ -1359,6 +1321,86 @@ fn footer_bar(app: &mut FilmcraftApp, ui: &mut Ui, rect: Rect, t: Tokens) -> Opt
 
 fn dialogs(app: &mut FilmcraftApp, ctx: &egui::Context) -> Option<Action> {
     let mut action = None;
+
+    if let Some((path, name)) = app.projects.delete_target.take() {
+        let mut confirmed = false;
+        let mut cancelled = false;
+        let t = app.tokens;
+        let frame = super::file_dialogs::modal_frame(&t).inner_margin(20);
+        let modal = egui::Modal::new(egui::Id::unique("projects-delete-modal")).frame(frame).show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 64.0).clamp(200.0, 360.0));
+            ui.heading(RichText::new(tl!("Delete project?")).font(Tokens::semibold(19.0)).color(t.text));
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(tl!("This permanently deletes the project file. Your source media stays on disk.")).font(Tokens::ui(13.0)).color(t.text_dim),
+            );
+
+            ui.add_space(12.0);
+            let row = egui::Frame::new().fill(t.control_surface).corner_radius(6).inner_margin(10).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    let (thumb, _) = ui.allocate_exact_size(vec2(60.0, 38.0), Sense::hover());
+                    ui.painter().rect_filled(thumb, 4.0, t.control_well);
+                    let texture = app
+                        .projects
+                        .listing
+                        .projects
+                        .iter()
+                        .find(|entry| entry.path == path)
+                        .and_then(|entry| entry.thumbnail.as_ref())
+                        .and_then(|key| app.projects.thumbs.get(key))
+                        .and_then(|cached| cached.texture.as_ref());
+                    if let Some(texture) = texture {
+                        paint_cover_texture(ui.painter(), thumb, texture, 4.0);
+                    } else {
+                        crate::brand::paint_petals(ui.painter(), ui.ctx(), Rect::from_center_size(thumb.center(), vec2(22.0, 22.0)), t.text_dim);
+                    }
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.add(egui::Label::new(RichText::new(&name).font(Tokens::semibold(14.0)).color(t.text)).wrap());
+                        let relative =
+                            app.projects.listing.folder.as_deref().and_then(|root| Path::new(&path).strip_prefix(root).ok()).unwrap_or(Path::new(&path));
+                        ui.add(egui::Label::new(RichText::new(relative.to_string_lossy()).font(Tokens::ui(12.0)).color(t.text_dim)).wrap());
+                    });
+                });
+            });
+            row.response.on_hover_text(&path);
+
+            ui.add_space(16.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                let delete = ui
+                    .add(
+                        Button::new(RichText::new(tl!("Delete")).font(Tokens::semibold(13.0)).color(crate::theme::accent_ink(t.danger)))
+                            .min_size(vec2(96.0, 30.0))
+                            .corner_radius(15)
+                            .fill(t.danger)
+                            .stroke(Stroke::NONE),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if delete.has_focus() {
+                    ui.painter().rect_stroke(delete.rect.expand(2.0), 17.0, Stroke::new(1.5, t.focus), egui::StrokeKind::Outside);
+                }
+                app.auto.add_response("projects.delete.ok", &delete, tl!("Delete"));
+                confirmed = delete.clicked();
+                let cancel = pill_button(ui, &mut app.auto, "projects.delete.cancel", tl!("Cancel"), true, t);
+                if std::mem::take(&mut app.projects.focus_cancel) {
+                    cancel.request_focus();
+                }
+                cancelled = cancel.clicked();
+            });
+        });
+        if confirmed {
+            invoke(app, ctx, "projects.delete", json!({"path": path}));
+            if app.projects.action_error.is_none() {
+                announce(ctx, &tlf!("Deleted “{name}”.", name));
+            }
+        } else if !cancelled && !modal.should_close() {
+            app.projects.delete_target = Some((path, name));
+        }
+        return None;
+    }
 
     if let Some(mut draft) = app.projects.new_folder_draft.take() {
         let mut keep = true;

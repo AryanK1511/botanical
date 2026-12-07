@@ -1,6 +1,6 @@
 # Botanical on the web
 
-`apps/filmcraft-web` runs the same engine and egui UI as the desktop app in the browser: the
+`apps/botanical-web` runs the same engine and egui UI as the desktop app in the browser: the
 workspace compiled to `wasm32-unknown-unknown`, started by eframe's web runner on WebGPU (WebGL2
 fallback). It is a static site: one `.wasm`, its `wasm-bindgen` JavaScript glue, `index.html`, an
 `AudioWorklet` script and an icon. Nothing is uploaded anywhere; media stay on the user's machine.
@@ -138,12 +138,12 @@ const {job} = await filmcraft.execute("file.exportMedia", {format: "h264", path:
 
 ## Browser test
 
-`apps/filmcraft-web/tests/smoke.mjs` drives headless Chrome over the DevTools protocol (Node ≥ 22,
+`apps/botanical-web/tests/smoke.mjs` drives headless Chrome over the DevTools protocol (Node ≥ 22,
 no npm packages): load, demo playback, import of a generated MP4, playback, H.264 export
 (download). It writes screenshots and `report.json`:
 
 ```sh
 cargo xtask web --serve 8765 &
 ffmpeg -f lavfi -i testsrc2=size=640x360:rate=30 -f lavfi -i sine -t 3 -c:v libx264 -pix_fmt yuv420p -c:a aac target/web/dist/web-test.mp4
-node apps/filmcraft-web/tests/smoke.mjs --url http://127.0.0.1:8765/ --media web-test.mp4 --out target/web/smoke
+node apps/botanical-web/tests/smoke.mjs --url http://127.0.0.1:8765/ --media web-test.mp4 --out target/web/smoke
 ```

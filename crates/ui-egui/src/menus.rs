@@ -911,10 +911,11 @@ pub fn invoke_command(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str, mut
         app.ui.status = e.clone();
     }
     if r.is_ok() {
-        if matches!(id, "file.closeProject" | "file.closeAllProjects") {
+        if matches!(id, "file.closeProject" | "file.closeAllProjects") || (id == "projects.delete" && r.as_ref().is_ok_and(|v| v["closed"] == true)) {
             app.enter_projects(false);
-        }
-        if matches!(id, "projects.setFolder" | "projects.newFolder" | "projects.import" | "projects.rename") && app.ui.mode == Mode::Projects {
+        } else if matches!(id, "projects.delete" | "projects.setFolder" | "projects.newFolder" | "projects.import" | "projects.rename")
+            && app.ui.mode == Mode::Projects
+        {
             crate::panels::projects::refresh(app);
         }
         let path = save_path.or_else(|| app.session.path.clone());
@@ -1203,7 +1204,7 @@ pub const MENUS: [&str; 9] = ["File", "Edit", "Clip", "Sequence", "Markers", "Gr
 
 /// Labels only the native macOS app menu shows, with no command in the menu tree behind them: the
 /// Settings submenu and the predefined Hide, Hide Others and Quit items. They are translated through
-/// the catalogs like menu labels (`apps/filmcraft/src/native_menu.rs`).
+/// the catalogs like menu labels (`apps/botanical/src/native_menu.rs`).
 pub const NATIVE_APP_MENU: [&str; 4] = ["Settings", "Hide Botanical", "Hide Others", "Quit Botanical"];
 
 pub fn menu_items(app: &FilmcraftApp) -> Vec<MenuItem> {

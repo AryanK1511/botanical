@@ -67,9 +67,9 @@ This repository has:
 - no `[patch]` section, no `vendor/` directory, no source replacement and no local crate copy;
   `.cargo/config.toml` contains only the `xtask` alias;
 - exactly four manifests that mention `egui`: the workspace, `crates/ui-egui/Cargo.toml`,
-  `apps/filmcraft/Cargo.toml` and `apps/filmcraft-web/Cargo.toml`;
-- a native entry point (`apps/filmcraft/src/main.rs`), a wasm entry point
-  (`apps/filmcraft-web/src/lib.rs`), a CLI app and a web app;
+  `apps/botanical/Cargo.toml` and `apps/botanical-web/Cargo.toml`;
+- a native entry point (`apps/botanical/src/main.rs`), a wasm entry point
+  (`apps/botanical-web/src/lib.rs`), a CLI app and a web app;
 - no `egui_plot`, `egui_extras` or `egui_dock`; all other crate manifests scanned for `egui`,
   `eframe`, `winit`, `rfd` and `egui_*` contain none;
 - `crates/ui-egui/Cargo.toml` has the only relevant target cfgs: `rustix` for Unix
@@ -99,11 +99,11 @@ deferral of FilmCraft's own compatibility work.
 
 | Target | Entry point / symbol | Notes |
 |---|---|---|
-| Native desktop | `apps/filmcraft/src/main.rs:80` `main`, `:139` `eframe::run_native`, `:168` `native_options`, `:190` `app_creator` | wgpu only; features `default_fonts`, `wgpu`, `accesskit`, `wayland`, `x11`; no `system_fonts`, no `links` |
-| macOS native | `apps/filmcraft/Cargo.toml` target deps `muda`, `objc2-*`, `winit`; `main.rs:430` `agent_event_loop`; `native_menu.rs` | custom titlebar and menu; `--control` must not activate the app |
-| Linux native | `apps/filmcraft/Cargo.toml` `zbus`; `main.rs` `run_dialog_off_thread` | X11 and Wayland at runtime; XDG portal dialogs |
-| Windows native | `apps/filmcraft/Cargo.toml` `winresource`; `graphics.rs` DX12/default/software ladder | DX12 FXC shader compilation is relevant to startup measurement |
-| Browser | `apps/filmcraft-web/src/lib.rs:125` `start`, `:156` `WebRunner::start`, `:92` `impl eframe::App for WebApp` | wasm32 only; WebGPU with WebGL2 fallback; WebCodecs; OPFS |
+| Native desktop | `apps/botanical/src/main.rs:80` `main`, `:139` `eframe::run_native`, `:168` `native_options`, `:190` `app_creator` | wgpu only; features `default_fonts`, `wgpu`, `accesskit`, `wayland`, `x11`; no `system_fonts`, no `links` |
+| macOS native | `apps/botanical/Cargo.toml` target deps `muda`, `objc2-*`, `winit`; `main.rs:430` `agent_event_loop`; `native_menu.rs` | custom titlebar and menu; `--control` must not activate the app |
+| Linux native | `apps/botanical/Cargo.toml` `zbus`; `main.rs` `run_dialog_off_thread` | X11 and Wayland at runtime; XDG portal dialogs |
+| Windows native | `apps/botanical/Cargo.toml` `winresource`; `graphics.rs` DX12/default/software ladder | DX12 FXC shader compilation is relevant to startup measurement |
+| Browser | `apps/botanical-web/src/lib.rs:125` `start`, `:156` `WebRunner::start`, `:92` `impl eframe::App for WebApp` | wasm32 only; WebGPU with WebGL2 fallback; WebCodecs; OPFS |
 | Headless UI | `crates/ui-egui/tests/scripted.rs` and the other `tests/*_ui.rs` `Harness::builder().build_eframe(...)` | `egui_kittest` drives the same `FilmcraftApp` |
 
 ### 2.2 The app object
@@ -375,12 +375,12 @@ The current feature lists are explicit. Migrate to 0.37 with these decisions:
 
 - workspace `egui`: `default-features = false` and features `["default_fonts",
   "monochrome_emoji_fonts"]`;
-- native `apps/filmcraft`: keep `default_fonts`, `wgpu`, `accesskit`, `wayland`, `x11`, and
+- native `apps/botanical`: keep `default_fonts`, `wgpu`, `accesskit`, `wayland`, `x11`, and
   **add `clipboard`**. Without `clipboard`, eframe 0.37's `egui-winit` uses the in-app
   fallback clipboard, so cross-application text copy/paste silently stops working;
 - `crates/ui-egui`: keep `default_fonts`, `wgpu`, `accesskit`; the native app root is
   authoritative for OS clipboard;
-- web `apps/filmcraft-web`: keep `default_fonts`, `wgpu`; the eframe `clipboard` feature is
+- web `apps/botanical-web`: keep `default_fonts`, `wgpu`; the eframe `clipboard` feature is
   native (`egui-winit`) and is not added to wasm. Verify browser clipboard behavior in the
   browser workflow instead;
 - do **not** add `system_fonts`; do **not** add `links` or `web_screen_reader` by accident.
@@ -940,7 +940,7 @@ W15P:
   regular `wl_data_device`.
 - Egui 0.37 `get_primary`/`set_primary` routes through that path. E4 preserves password
   exclusion and does not reclaim ownership for an unchanged selection.
-- FilmCraft also uses `arboard` directly for files/images (`apps/filmcraft/src/main.rs`
+- FilmCraft also uses `arboard` directly for files/images (`apps/botanical/src/main.rs`
   `clipboard_media`). The arboard/smithay PRIMARY path is a measured fallback only if the
   winit path cannot meet a proven requirement; it is not the planned end state and it is not
   accepted merely by documenting a GNOME limitation.
@@ -1251,7 +1251,7 @@ cargo xtask web --serve 8765 &
 SERVER=$!
 trap 'kill "$SERVER" 2>/dev/null' EXIT
 ffmpeg -f lavfi -i testsrc2=size=640x360:rate=30 -f lavfi -i sine -t 3 -c:v libx264 -pix_fmt yuv420p -c:a aac target/web/dist/web-test.mp4
-node apps/filmcraft-web/tests/smoke.mjs --url http://127.0.0.1:8765/ --media web-test.mp4 --out target/web/smoke
+node apps/botanical-web/tests/smoke.mjs --url http://127.0.0.1:8765/ --media web-test.mp4 --out target/web/smoke
 ```
 
 Run WebGPU and `?webgl`; inspect `report.json` and steps `01-demo` … `05-modes`; check

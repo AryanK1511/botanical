@@ -35,6 +35,40 @@ fn new_untouched_project_reappears_after_close_and_opens_from_the_library() {
 }
 
 #[test]
+fn deleting_from_the_project_menu_requires_confirmation_in_grid_and_list() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut session = Session::default();
+    session.project_library.enable(Some(temp.path().to_owned()));
+    let result = session.execute("projects.new", json!({"name": "Orchard"})).unwrap();
+    let path = std::path::Path::new(result["path"].as_str().unwrap());
+    let mut d = Driver::open(session, support::with_shots(support::builder()));
+    d.app().enter_projects(true);
+    d.frames(3);
+
+    for confirm in [false, true] {
+        d.ok("ui.click", json!({"id": "projects.library.0", "button": "right"}));
+        d.frames(3);
+        d.click("projects.delete.menu");
+        let h = d.parts().0;
+        assert_eq!(h.get_by_label("Delete").accesskit_node().role(), egui::Role::Button);
+        assert_eq!(focused(h), h.state().auto.find("projects.delete.cancel").unwrap().widget_id);
+        support::save_settled_shot(&mut d, "project-delete-confirm.png");
+        assert!(path.exists());
+        if confirm {
+            d.click("projects.delete.ok");
+        } else {
+            d.click("projects.delete.cancel");
+            assert!(path.exists());
+            d.click("projects.view.list");
+        }
+    }
+    assert!(!path.exists());
+    assert_eq!(d.app().ui.mode, Mode::Projects);
+    assert!(d.app().session.path.is_none());
+    assert!(!d.has("projects.library.0"));
+}
+
+#[test]
 fn search_filter_info_and_view_toggles_work_with_keyboard_navigation() {
     let temp = tempfile::tempdir().unwrap();
     let mut session = Session::default();
@@ -57,7 +91,8 @@ fn search_filter_info_and_view_toggles_work_with_keyboard_navigation() {
     for btn in new_buttons {
         assert_eq!(btn.accesskit_node().role(), egui::Role::Button);
     }
-    for label in ["Import", "Export", "Show project info", "Gallery view", "List view", "Search projects"] {
+    assert!(h.state().auto.find("projects.export").is_none());
+    for label in ["Import", "Show project info", "Gallery view", "List view", "Search projects"] {
         assert_eq!(h.get_by_label(label).accesskit_node().role(), egui::Role::Button);
     }
     for folder in ["Client A", "Library folder"] {

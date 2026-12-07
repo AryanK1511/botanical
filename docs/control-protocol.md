@@ -33,7 +33,7 @@ Expiration closes the connection without an unsolicited reply; reconnect before 
 limit. A partial request that times out is not dispatched.
 
 One JSON request per line → one JSON reply per line. The app opts out of macOS App Nap
-(`apps/filmcraft/src/app_nap.rs`): a hidden window would otherwise drop the whole process to
+(`apps/botanical/src/app_nap.rs`): a hidden window would otherwise drop the whole process to
 background priority, and on a busy machine it would stop answering.
 
 **Only requests are read.** Every line must be a JSON object with a string `method` (`id` and `params`
@@ -44,7 +44,7 @@ an object without `method`, invalid UTF-8, and a line longer than 4 MiB. An HTTP
 web page's cross-origin `fetch` to `127.0.0.1:<port>`) therefore can't smuggle a command in its body:
 its request line is rejected first. At most 16 connections are served at once; further ones get an error
 line and are closed. Clients that get an error reply should reconnect. Transport:
-`apps/filmcraft/src/control_server.rs`.
+`apps/botanical/src/control_server.rs`.
 
 ```json
 {"id": 1, "token": "<FILMCRAFT_CONTROL_TOKEN>", "method": "engine.execute", "params": {"command": "sequence.addEdit", "params": {"seconds": 3}}}

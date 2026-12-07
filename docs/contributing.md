@@ -67,7 +67,7 @@ By default FilmCraft's own crates log at `info` and everything else at `warn`. `
 that with env_logger-style directives, for example `RUST_LOG=debug`,
 `RUST_LOG=warn,filmcraft_codecs=trace` or `RUST_LOG=info,wgpu_core=warn`; a directive ending in `*`
 covers every target starting with it (`filmcraft*=debug`). The logger is
-`apps/filmcraft/src/logging.rs`; the realtime audio callbacks do not log. The web app logs to the
+`apps/botanical/src/logging.rs`; the realtime audio callbacks do not log. The web app logs to the
 browser console instead.
 
 ### Building with craft-fonts

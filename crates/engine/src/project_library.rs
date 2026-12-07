@@ -569,6 +569,37 @@ fn replace_recent(session: &mut Session, old_path: &str, new_path: &str) {
     }
 }
 
+pub(crate) fn delete_project(session: &mut Session, path: &str) -> Result<Value> {
+    let target = Path::new(path);
+    if !session.project_library.can_manage(session.prefs.general.project_library_folder.as_deref(), path)
+        || !std::fs::symlink_metadata(target).is_ok_and(|m| m.is_file())
+    {
+        return Err(EngineError::Other("Only project files inside the Projects folder can be deleted here.".into()));
+    }
+    let current = session.path.as_deref().is_some_and(|p| same_path(p, path));
+    if current && session.is_dirty() {
+        return Err(EngineError::Other("Save the current project's changes before deleting it.".into()));
+    }
+    let _lock = lock(path).map_err(|error| file_error(target, error))?;
+    let thumbnail = thumbnail_path(session, path);
+    let mut recent = session.prefs.general.recent_projects.clone();
+    recent.retain(|entry| !same_path(entry, path));
+    std::fs::remove_file(target).map_err(|error| file_error(target, error))?;
+    if current {
+        session.execute("file.closeProject", json!({}))?;
+    }
+    if let Some(thumbnail) = thumbnail {
+        let _ = std::fs::remove_file(thumbnail);
+    }
+    if recent != session.prefs.general.recent_projects {
+        session.prefs.general.recent_projects = recent;
+        if let Some(prefs_path) = &session.prefs_path {
+            let _ = session.prefs.save(prefs_path);
+        }
+    }
+    Ok(json!({"path": path, "closed": current}))
+}
+
 pub(crate) fn rename_project(session: &mut Session, target_path: Option<&str>, new_name: &str) -> Result<Value> {
     let new_name = validate_name(new_name, "project")?;
     let renaming_current = match (target_path, session.path.as_deref()) {
@@ -724,6 +755,23 @@ mod tests {
         let listings = second.execute("projects.list", json!({})).unwrap();
         assert_eq!(listings["projects"].as_array().unwrap().len(), 2);
         assert_eq!(listings["recent"], json!([]));
+    }
+
+    #[test]
+    fn deletion_rejects_external_files_and_preserves_unsaved_edits() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = desktop(&temp.path().join("Library"));
+        let project = session.execute("projects.new", json!({})).unwrap();
+        let path = Path::new(project["path"].as_str().unwrap());
+        let outside = temp.path().join("External.fcproj");
+        std::fs::copy(path, &outside).unwrap();
+        assert!(session.execute("projects.delete", json!({"path": outside})).is_err());
+        assert!(outside.is_file());
+
+        session.execute("file.newBin", json!({"name": "Pending"})).unwrap();
+        assert!(session.execute("projects.delete", json!({"path": path})).is_err());
+        assert!(path.is_file());
+        assert!(session.is_dirty());
     }
 
     #[test]

@@ -2076,6 +2076,10 @@ fn build() -> Vec<CommandSpec> {
             let dest = str_p(p, "destination").ok_or_else(|| bad("projects.export", "need `destination`"))?.to_string();
             crate::project_library::export_project(s, &path, &dest)
         }),
+        cmd!("projects.delete", "Delete Project", [], None, r#"{"path":str}"#, library_available, |s, p| {
+            let path = str_p(p, "path").ok_or_else(|| bad("projects.delete", "need `path`"))?;
+            crate::project_library::delete_project(s, path)
+        }),
         cmd!("projects.rename", "Rename Project", [], None, r#"{"path":str?,"name":str}"#, always, |s, p| {
             let name = str_p(p, "name").ok_or_else(|| bad("projects.rename", "need `name`"))?.to_string();
             let path = str_p(p, "path").map(str::to_string);
