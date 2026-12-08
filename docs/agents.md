@@ -53,6 +53,8 @@ For example, setting opacity `blend` to `"Screen"` returns
 is, to find it again. An explicit `time` keeps its place, outside the clip too, as in `effects.setParam`;
 only the playhead (when no `time` is given) is held to the clip's last tick. `effects.deleteKeyframe`
 returns `{"removed": true}` or `{"removed": false}` (no keyframe sat exactly at `mediaTime`).
+`effects.deleteKeyframes` deletes a `keyframes` list, as `effects.moveKeyframes` takes it, in one undo step and returns
+`{"removed": n}`; if one of them does not exist, it is an error and nothing changes.
 
 Use the optional `interp` argument to set interpolation when `effects.addKeyframe` adds a key,
 `effects.setParam` writes a new key, or `effects.toggleAnimation` seeds the first key. It accepts

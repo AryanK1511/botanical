@@ -549,6 +549,41 @@ fn shift_snaps_to_playhead_with_a_screen_space_threshold() {
     }
 }
 
+/// Backspace (Delete on a Mac keyboard) with Effect Controls focused deletes every selected keyframe across the rows in
+/// one undo step; the others and the clip stay.
+#[test]
+fn clear_key_deletes_every_selected_keyframe_in_one_undo_step() {
+    let (mut d, clip) = Driver::demo();
+    let keys = lane_keys(&mut d, &clip, &[("scale", 0.5), ("scale", 1.5), ("rotation", 2.5), ("scale", 3.5)]);
+    let count = |d: &mut Driver| (d.parameter(&clip, "motion", "scale").keyframes.len(), d.parameter(&clip, "motion", "rotation").keyframes.len());
+    let undo = d.undo_len();
+    select_keys(&mut d, &keys[..3]);
+    d.ok("ui.key", json!({"key": "Backspace"}));
+    d.frames(3);
+    assert_eq!(count(&mut d), (1, 0));
+    assert_eq!(d.undo_len(), undo + 1);
+    assert!(d.harness.state().session.active_sequence().unwrap().find_item(ClipId(clip.id)).is_some(), "the clip stays");
+    d.exec("edit.undo", json!({}));
+    assert_eq!(count(&mut d), (3, 1), "one undo brings them all back");
+}
+
+/// Clear acts on what was selected last: an effect selected after keyframes is removed, and they are not.
+#[test]
+fn selecting_an_effect_lets_go_of_the_selected_keyframes() {
+    let (mut d, clip) = Driver::demo();
+    d.exec("effects.apply", json!({"clips": [clip.id], "effect": "transform"}));
+    let keys = lane_keys(&mut d, &clip, &[("scale", 1.0), ("scale", 2.0)]);
+    select_keys(&mut d, &keys);
+    d.reveal("effectControls.effect.transform");
+    d.click("effectControls.effect.transform");
+    assert!(d.harness.state().ui.keyframe_selection.is_empty());
+    d.ok("ui.key", json!({"key": "Backspace"}));
+    d.frames(3);
+    assert_eq!(d.parameter(&clip, "motion", "scale").keyframes.len(), 2, "the keyframes stay");
+    let it = d.harness.state().session.active_sequence().unwrap().find_item(ClipId(clip.id)).unwrap().1;
+    assert!(it.effect("transform").is_none(), "the effect is removed");
+}
+
 #[test]
 fn escape_cancels_a_group_preview_without_editing_the_project() {
     let (mut d, clip) = Driver::demo();

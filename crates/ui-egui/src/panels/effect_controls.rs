@@ -105,6 +105,20 @@ fn keyframe_disabled(it: &TrackItem, k: &KeyframeRef, ph: Tick) -> bool {
     k.mask.is_none() && it.effects.get(k.effect).is_some_and(|e| ignored_by_uniform_scale(it, e, &k.param, effect_time_now(it, ph)))
 }
 
+/// Keep only the selected keyframes that still exist on one of the `clips` shown, on a row that isn't disabled
+/// (selected before Uniform Scale was turned on, say).
+fn prune_keyframe_selection(app: &mut FilmcraftApp, clips: &[(ClipId, TrackItem, TrackKind)]) {
+    let ph = app.session.playhead();
+    app.ui.keyframe_selection.retain(|k| clips.iter().any(|(c, it, _)| c.0 == k.clip && keyframe_exists(it, k) && !keyframe_disabled(it, k, ph)));
+}
+
+/// The command Clear runs with Effect Controls focused and keyframes selected: it deletes them in one undo step.
+/// `None` when none of the `shown` clips' keyframes are selected.
+pub(crate) fn clear_keyframes_command(app: &mut FilmcraftApp, shown: &[(ClipId, TrackItem, TrackKind)]) -> Option<(&'static str, Value)> {
+    prune_keyframe_selection(app, shown);
+    (!app.ui.keyframe_selection.is_empty()).then(|| ("effects.deleteKeyframes", json!({"keyframes": app.ui.keyframe_selection})))
+}
+
 /// Edit ▸ Select All (⌘A) with Effect Controls focused selects every keyframe the panel shows
 /// instead of the Timeline's clips (#1241). False when the panel is not focused or shows none.
 pub(crate) fn select_all_keyframes(app: &mut FilmcraftApp) -> bool {
@@ -211,10 +225,9 @@ fn drop_effect(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, clips: &[(
 pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let t = app.tokens;
     let clips = selected_clips(app);
-    // keep only selected keyframes that still exist on a clip shown here, on a row that isn't
-    // disabled (selected before Uniform Scale was turned on, say)
+    prune_keyframe_selection(app, &clips);
+    let selected_before = app.ui.keyframe_selection.clone();
     let ph = app.session.playhead();
-    app.ui.keyframe_selection.retain(|k| clips.iter().any(|(c, it, _)| c.0 == k.clip && keyframe_exists(it, k) && !keyframe_disabled(it, k, ph)));
     let Some((clip, it, _)) = clips.first().cloned() else {
         // a transition clicked in the Timeline (#430)
         if let Some(id) = crate::panels::transition_controls::selected(app) {
@@ -458,6 +471,10 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let tc = filmcraft_time::format_time(ph, seq.settings.frame_rate, seq.settings.drop_frame, filmcraft_time::TimeDisplay::Timecode, 48000);
     ui.painter().text(pos2(rect.min.x + 10.0, rect.max.y - 13.0), Align2::LEFT_CENTER, tc, Tokens::mono(13.0), t.timecode);
     keys.finish(app, ui);
+    // Clear acts on what was selected last: selecting an effect or a mask lets go of the keyframes
+    if app.ui.keyframe_selection == selected_before && actions.iter().any(|(cmd, _)| matches!(cmd.as_str(), "effects.select" | "masks.select")) {
+        app.ui.keyframe_selection.clear();
+    }
     run(app, ui.ctx(), actions);
 }
 

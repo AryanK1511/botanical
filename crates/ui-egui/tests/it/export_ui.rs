@@ -186,6 +186,18 @@ fn the_status_bar_and_the_queue_show_the_time_left() {
     assert!((item["etaSeconds"].as_f64().unwrap() - 15.0).abs() < 0.5, "{item}");
     assert_eq!(item["status"], "encoding");
     d.snapshot("export-eta");
+    // an export that stopped says how far it got; one cancelled before it ran has nothing to say
+    let mut shows = |status: QueueStatus, job: Option<u64>| {
+        let item = &mut d.app().session.export_queue.items[0];
+        (item.status, item.job, item.error) = (status, job, (status == QueueStatus::Failed).then(|| "disk full".to_string()));
+        d.frames(2);
+        crate::support::painted_texts(&d.harness).iter().map(|t| t.galley.text().to_owned()).collect::<Vec<_>>().join("\n")
+    };
+    let failed = shows(QueueStatus::Failed, Some(900));
+    assert!(failed.contains("25%") && failed.contains("disk full"), "{failed}");
+    assert!(shows(QueueStatus::Cancelled, Some(900)).contains("Cancelled at 25%"));
+    let never_ran = shows(QueueStatus::Cancelled, None);
+    assert!(never_ran.contains("Cancelled") && !never_ran.contains("Cancelled at"), "{never_ran}");
 }
 
 #[test]

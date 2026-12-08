@@ -162,7 +162,8 @@ impl FilmcraftApp {
                 None
             };
             // Clear and Ripple Delete in Effect Controls never reach the clip (#1354). They remove the
-            // selected effect, or the selected mask when no effect is selected; Motion and the other
+            // selected keyframes, else the selected effect, or the selected mask when no effect is
+            // selected; Motion and the other
             // fixed effects cannot be removed. A selection made on a clip the panel no longer shows
             // (clip A's effect selected, clip B selected in the Timeline) is stale and removes
             // nothing (#1400 review). With nothing removable selected the key is consumed and does
@@ -173,7 +174,8 @@ impl FilmcraftApp {
                 // the clips the panel shows: the selected video clip and its linked audio clip, so a
                 // selection on any row the panel displays is removable
                 let shown = crate::panels::effect_controls::selected_clips(self);
-                let remove = match (&self.session.state.selected_effect, &self.session.state.selected_mask) {
+                let keyframes = crate::panels::effect_controls::clear_keyframes_command(self, &shown);
+                let remove = keyframes.or_else(|| match (&self.session.state.selected_effect, &self.session.state.selected_mask) {
                     (Some(e), _) if shown.iter().any(|(c, _, _)| *c == e.clip) => self.session.active_sequence().and_then(|s| {
                         let (_, it) = s.find_item(e.clip)?;
                         let idx = e.index(&it.effects)?;
@@ -187,7 +189,7 @@ impl FilmcraftApp {
                         Some(("masks.remove", json!({"clip": m.clip.0, "effect": m.effect, "mask": m.mask})))
                     }
                     _ => None,
-                };
+                });
                 // no clip shown: the panel displays a selected transition (#430), and `edit.clear`
                 // removes it exactly as from the Timeline; Ripple Delete stays consumed
                 let remove = remove.or_else(|| {

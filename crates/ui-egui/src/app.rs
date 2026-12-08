@@ -421,6 +421,10 @@ impl FilmcraftApp {
             self.playback.playing = false;
         }
         if !ctx.will_discard() {
+            // this pass ran the input that arrived with playback's own stop
+            if self.synthetic.is_empty() && self.synthetic_pending_step.is_none() {
+                panels::multicam::end_held_pass(self);
+            }
             if self.auto.find_current("script.tabs").is_none() {
                 self.ui.script.leave_practice();
             }

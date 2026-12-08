@@ -262,6 +262,35 @@ pub fn escape_cancels_drag(ctx: &Context, resp: &egui::Response, id: Id, before:
     escaped
 }
 
+/// What a drag that Escape takes back does in this pass ([`drag_step`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragStep {
+    /// Not dragged, or dragged on after an Escape: nothing to do.
+    Idle,
+    Drag,
+    /// Escape arrived: take the drag back. Reported once for each drag.
+    Cancel,
+    /// Let go without an Escape.
+    Release,
+}
+
+/// The step of the drag on `resp`, for a control held live until it is let go (a mixer fader). An Escape cancels the
+/// drag, and the rest of the movement under the same press is ignored.
+pub fn drag_step(ctx: &Context, resp: &egui::Response) -> DragStep {
+    let id = resp.id.with("drag-step-escaped");
+    if resp.drag_started() {
+        ctx.data_mut(|d| d.remove::<bool>(id));
+    }
+    if !(resp.dragged() || resp.drag_stopped()) || ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
+        return DragStep::Idle;
+    }
+    if escape_pressed(ctx) || escape_arrived(ctx) {
+        ctx.data_mut(|d| d.insert_temp(id, true));
+        return DragStep::Cancel;
+    }
+    if resp.drag_stopped() { DragStep::Release } else { DragStep::Drag }
+}
+
 /// Takes this pass's Escape: egui's, while one of the app's widgets has focus, else the window's cancel that no
 /// framework component took. Whether there was one.
 pub fn take_window_cancel(ctx: &Context) -> bool {
