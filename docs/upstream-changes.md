@@ -39,8 +39,9 @@ the entry when the decision changes and link to the Botanical PR that includes i
   saves projects in schema v22, which current Botanical builds cannot open. An open report
   describes [about 6 fps on a 300-clip sequence](https://github.com/storytold/filmcraft/issues/5686)
   after the port.
-- **Behaviour to bring over separately** Deleting several selected keyframes in one step and
-  cancelling a mixer fader move with Escape. These can be built on Botanical's current panels.
+- **Behaviour brought over separately** Built on Botanical's current panels: deleting several
+  selected keyframes in one step, cancelling a mixer move with Escape, keeping a camera key
+  pressed as multi-camera playback stops, and showing how far a stopped export got.
 - **Revisit when** FilmCraft has resolved issue #5686 and shipped a release with the port, and
   Botanical has decided whether to move its design and project library to the framework.
 

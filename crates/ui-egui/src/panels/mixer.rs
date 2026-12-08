@@ -4,7 +4,7 @@
 //! disclosure), input mapping, output assignment, pan knob, automation mode, M / S / R, fader with
 //! a dB scale, stereo meters fed by the playing mix, the fader value and the strip name. Every
 //! control goes through `mixer.*` commands: fader and knob drags are `mixer.touch` while held and
-//! `mixer.release` when let go, so they are heard live during playback and recorded as automation
+//! `mixer.release` when let go (Escape takes the move back), so they are heard live during playback and recorded as automation
 //! in Latch / Touch / Write mode.
 //!
 //! Automation ids: `mixer.<A1|S1|Mix>.<fader|value|pan|panValue|mode|mute|solo|record|output|input|
@@ -32,6 +32,7 @@ use filmcraft_time::{TimeDisplay, format_time};
 use serde_json::{Value, json};
 
 use crate::FilmcraftApp;
+use crate::framework::{DragStep, drag_step};
 use crate::icons::{self, Icon};
 use crate::theme::Tokens;
 use crate::widgets::HotNumberOptions;
@@ -174,6 +175,14 @@ struct Ctx<'a> {
 impl Ctx<'_> {
     fn cmd(&mut self, id: &str, p: Value) {
         self.acts.push((id.to_string(), p));
+    }
+    /// The end of a drag on the `lanes` of `strip`: let go, or taken back by Escape.
+    fn let_go(&mut self, step: DragStep, strip: &Value, lanes: &[&str]) {
+        if matches!(step, DragStep::Release | DragStep::Cancel) {
+            for lane in lanes {
+                self.cmd("mixer.release", json!({"strip": strip, "lane": lane, "time": self.now.0, "cancel": step == DragStep::Cancel}));
+            }
+        }
     }
 }
 
@@ -748,7 +757,8 @@ fn strip(app: &mut FilmcraftApp, ui: &mut egui::Ui, cx: &mut Ctx, id: TrackId, s
         ui.painter().rect_stroke(cap, 3.0, Stroke::new(2.0, col), StrokeKind::Inside);
         ui.painter().line_segment([pos2(cap.min.x + 5.0, cy), pos2(cap.max.x - 5.0, cy)], Stroke::new(2.0, col));
         app.auto.add(&format!("{ap}.fader"), cap, &format!("Volume {}", db_text(vol)));
-        if fresp.dragged() {
+        let step = drag_step(ui.ctx(), &fresp);
+        if step == DragStep::Drag {
             let dy = fresp.drag_delta().y;
             if dy != 0.0 {
                 let fine = if ui.input(|i| i.modifiers.command) { 0.1 } else { 1.0 };
@@ -758,9 +768,7 @@ fn strip(app: &mut FilmcraftApp, ui: &mut egui::Ui, cx: &mut Ctx, id: TrackId, s
                 cx.cmd("mixer.touch", json!({"strip": sid, "lane": LANE_VOLUME, "value": vol, "time": cx.now.0}));
             }
         }
-        if fresp.drag_stopped() {
-            cx.cmd("mixer.release", json!({"strip": sid, "lane": LANE_VOLUME, "time": cx.now.0}));
-        }
+        cx.let_go(step, &sid, &[LANE_VOLUME]);
         if fresp.double_clicked() {
             cx.cmd("mixer.setValue", json!({"strip": sid, "lane": LANE_VOLUME, "value": 0.0}));
         }
@@ -830,16 +838,15 @@ fn pan_knob(app: &mut FilmcraftApp, ui: &mut egui::Ui, cx: &mut Ctx, id: TrackId
     small_text(ui, pos2(kc.x - 22.0, kc.y + 17.0), Align2::CENTER_CENTER, "L", 11.0, t.hot_text);
     small_text(ui, pos2(kc.x + 22.0, kc.y + 17.0), Align2::CENTER_CENTER, "R", 11.0, t.hot_text);
     app.auto.add(&format!("{ap}.pan"), kr, "Pan");
-    if kresp.dragged() {
+    let step = drag_step(ui.ctx(), &kresp);
+    if step == DragStep::Drag {
         let d = kresp.drag_delta();
         let np = (pan + (d.x - d.y) as f64).clamp(-100.0, 100.0);
         if np != pan {
             cx.cmd("mixer.touch", json!({"strip": sid, "lane": LANE_PAN, "value": np, "time": cx.now.0}));
         }
     }
-    if kresp.drag_stopped() {
-        cx.cmd("mixer.release", json!({"strip": sid, "lane": LANE_PAN, "time": cx.now.0}));
-    }
+    cx.let_go(step, &sid, &[LANE_PAN]);
     if kresp.double_clicked() {
         cx.cmd("mixer.setValue", json!({"strip": sid, "lane": LANE_PAN, "value": 0.0}));
     }
@@ -876,7 +883,8 @@ fn pan51_panner(app: &mut FilmcraftApp, ui: &mut egui::Ui, cx: &mut Ctx, tr: &Tr
     let puck = to_pos(px, py);
     p.circle_filled(puck, 4.0, if resp.dragged() { t.accent } else { t.hot_text });
     app.auto.add(&format!("{ap}.pan51"), sq, &format!("5.1 panner x {px:.0} y {py:.0}"));
-    if resp.dragged() {
+    let step = drag_step(ui.ctx(), &resp);
+    if step == DragStep::Drag {
         let d = resp.drag_delta();
         let nx = (px + (d.x / (inner.width() / 2.0) * 100.0) as f64).clamp(-100.0, 100.0);
         let ny = (py - (d.y / (inner.height() / 2.0) * 100.0) as f64).clamp(-100.0, 100.0);
@@ -887,10 +895,7 @@ fn pan51_panner(app: &mut FilmcraftApp, ui: &mut egui::Ui, cx: &mut Ctx, tr: &Tr
             cx.cmd("mixer.touch", json!({"strip": sid, "lane": LANE_PAN51_Y, "value": ny, "time": cx.now.0}));
         }
     }
-    if resp.drag_stopped() {
-        cx.cmd("mixer.release", json!({"strip": sid, "lane": LANE_PAN51_X, "time": cx.now.0}));
-        cx.cmd("mixer.release", json!({"strip": sid, "lane": LANE_PAN51_Y, "time": cx.now.0}));
-    }
+    cx.let_go(step, sid, &[LANE_PAN51_X, LANE_PAN51_Y]);
     if resp.double_clicked() {
         cx.cmd("mixer.setValue", json!({"strip": sid, "lane": LANE_PAN51_X, "value": 0.0}));
         cx.cmd("mixer.setValue", json!({"strip": sid, "lane": LANE_PAN51_Y, "value": 100.0}));
@@ -1038,9 +1043,10 @@ pub fn clip_mixer(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                 acts.push(("clipMixer.set".into(), json!({"clip": c.id.0, "effect": effect, "param": param, "value": v, "keyframe": kf, "begin": begin})));
             }
         };
-        let release = |acts: &mut Vec<(String, Value)>, effect: &str| {
-            if gestures {
-                acts.push(("clipMixer.release".into(), json!({"track": tr.id.0, "lane": lane_of(effect), "time": now.0})));
+        // outside a pass the drag's edits are ordinary ones, which Escape already takes back
+        let release = |acts: &mut Vec<(String, Value)>, effect: &str, step: DragStep| {
+            if gestures && matches!(step, DragStep::Release | DragStep::Cancel) {
+                acts.push(("clipMixer.release".into(), json!({"track": tr.id.0, "lane": lane_of(effect), "time": now.0, "cancel": step == DragStep::Cancel})));
             }
         };
         let live = &app.session.previews.live;
@@ -1057,13 +1063,12 @@ pub fn clip_mixer(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         small_text(ui, pos2(kc.x + 18.0, kc.y + 16.0), Align2::CENTER_CENTER, "R", 11.0, dimc(t.hot_text));
         small_text(ui, pos2(kc.x, kc.y + 26.0), Align2::CENTER_CENTER, &format!("{pan:.1}"), 11.5, dimc(t.hot_text));
         app.auto.add(&format!("{ap}.pan"), kr, "Clip pan");
-        if kresp.dragged() && active {
+        let step = drag_step(ui.ctx(), &kresp);
+        if step == DragStep::Drag && active {
             let d = kresp.drag_delta();
             set(&mut acts, "panner", "balance", (pan + (d.x - d.y) as f64).clamp(-100.0, 100.0), kresp.drag_started());
         }
-        if kresp.drag_stopped() {
-            release(&mut acts, "panner");
-        }
+        release(&mut acts, "panner", step);
         if kresp.double_clicked() {
             set(&mut acts, "panner", "balance", 0.0, true);
         }
@@ -1118,12 +1123,11 @@ pub fn clip_mixer(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             ui.painter().rect_stroke(cap, 3.0, Stroke::new(2.0, dimc(t.control_handle)), StrokeKind::Inside);
             ui.painter().line_segment([pos2(cap.min.x + 5.0, cy), pos2(cap.max.x - 5.0, cy)], Stroke::new(2.0, dimc(t.control_handle)));
             app.auto.add(&format!("{ap}.fader"), cap, &format!("Clip volume {}", db_text(vol)));
-            if fresp.dragged() && active && fresp.drag_delta().y != 0.0 {
+            let step = drag_step(ui.ctx(), &fresp);
+            if step == DragStep::Drag && active && fresp.drag_delta().y != 0.0 {
                 set(&mut acts, "volume", "level", pos_to_db(db_to_pos(vol) - fresp.drag_delta().y / track.height()), fresp.drag_started());
             }
-            if fresp.drag_stopped() {
-                release(&mut acts, "volume");
-            }
+            release(&mut acts, "volume", step);
             if fresp.double_clicked() {
                 set(&mut acts, "volume", "level", 0.0, true);
             }
@@ -1145,15 +1149,15 @@ pub fn clip_mixer(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             HotNumberOptions::new(0.1, (FADER_MIN_DB, FADER_MAX_DB), 1, "", &t),
         );
         app.auto.add(&format!("{ap}.value"), vresp.rect, &db_text(vol));
-        if let (Some(v), true) = (nv, active) {
-            set(&mut acts, "volume", "level", v, !vresp.dragged() || vresp.drag_started());
-            if !vresp.dragged() {
-                release(&mut acts, "volume");
+        let step = drag_step(ui.ctx(), &vresp);
+        let dragging = vresp.dragged() || vresp.drag_stopped();
+        if let (Some(v), true) = (nv, active && (step == DragStep::Drag || !dragging)) {
+            set(&mut acts, "volume", "level", v, !dragging || vresp.drag_started());
+            if !dragging {
+                release(&mut acts, "volume", DragStep::Release);
             }
         }
-        if vresp.drag_stopped() {
-            release(&mut acts, "volume");
-        }
+        release(&mut acts, "volume", step);
         let name = ui.painter().with_clip_rect(sr.intersect(ui.clip_rect()));
         name.text(pos2(sr.min.x + 6.0, sr.max.y - 10.0), Align2::LEFT_CENTER, &label, Tokens::ui(12.0), t.text);
         name.text(pos2(sr.min.x + 30.0, sr.max.y - 10.0), Align2::LEFT_CENTER, &tr.name, Tokens::ui(12.0), t.text);

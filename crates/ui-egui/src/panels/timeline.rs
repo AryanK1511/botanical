@@ -803,8 +803,9 @@ fn paint_track_edits(
 /// The Mix track header's level (#3765): the Mix fader at the playhead (its automation, or a
 /// control held in the Audio Track Mixer), as hot text to drag or type, as on an audio track.
 /// Changes go through `mixer.setValue`, so automation is written where the Mix fader has it; the
-/// changes of one press are one undo step, a typed value its own.
+/// changes of one press are one undo step, a typed value its own. Escape takes a drag back.
 fn mix_volume(app: &mut FilmcraftApp, ui: &mut egui::Ui, seq: &Sequence, r: Rect) {
+    use crate::framework::{DragStep, drag_step};
     use filmcraft_project::mixer::{FADER_MAX_DB, FADER_MIN_DB, LANE_VOLUME, MASTER_STRIP};
     let now = app.session.playhead();
     let db = app.session.previews.live.get(MASTER_STRIP, LANE_VOLUME).map(|o| o.value).unwrap_or_else(|| seq.master_strip().lane_value(LANE_VOLUME, now));
@@ -819,7 +820,11 @@ fn mix_volume(app: &mut FilmcraftApp, ui: &mut egui::Ui, seq: &Sequence, r: Rect
     app.auto.add("timeline.mix.volume", resp.rect, &format!("{db:.1}"));
     // as the Audio Track Mixer's fader: a drag holds the control and lets go when it ends (one
     // undo step, or one gesture of an automation pass); a typed value is set at once
+    let step = drag_step(ui.ctx(), &resp);
     let (cmd, p) = match nv {
+        _ if step == DragStep::Cancel => ("mixer.release", json!({"strip": "Mix", "lane": LANE_VOLUME, "cancel": true})),
+        // still held after the Escape
+        _ if step == DragStep::Idle && (resp.dragged() || resp.drag_stopped()) => return,
         Some(v) if resp.dragged() => ("mixer.touch", json!({"strip": "Mix", "lane": LANE_VOLUME, "value": v, "time": now.0})),
         Some(v) => ("mixer.setValue", json!({"strip": "Mix", "lane": LANE_VOLUME, "value": v})),
         None if resp.drag_stopped() => ("mixer.release", json!({"strip": "Mix", "lane": LANE_VOLUME, "time": now.0})),

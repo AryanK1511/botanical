@@ -564,10 +564,41 @@ pub fn on_play(app: &mut FilmcraftApp) {
     }
 }
 
-/// End the recording pass (one undo step) when playback stops.
+/// Playback stopped by itself, at the end of the sequence or at its stop point `end`. A slow frame can carry
+/// the clock there while a camera key pressed before the stop showed is still in this frame's input, so the pass stays
+/// open until the UI pass has run that input: the key cuts on the last frame played, in the same undo step
+/// ([`end_held_pass`]).
+pub(crate) fn hold_at_stop(app: &mut FilmcraftApp, end: Option<Tick>) {
+    if !app.session.mcrec.active() || app.session.mcrec.held() {
+        return;
+    }
+    // a stop resting on the end of its range is one frame past the last one played
+    let last = end.map_or(app.session.playhead(), |end| (end - app.session.sequence_rate().frame_duration()).max(Tick::ZERO));
+    if app.session.execute("multicam.recordStop", json!({"time": last.0, "hold": true})).is_ok() {
+        app.playback.held_pass_end = Some(end.unwrap_or(last));
+    } else {
+        on_stop(app);
+    }
+}
+
+/// End a pass that [`hold_at_stop`] held open, once a UI pass ran the waiting input.
+pub(crate) fn end_held_pass(app: &mut FilmcraftApp) {
+    if let Some(end) = app.playback.held_pass_end.take()
+        && app.session.mcrec.held()
+    {
+        end_pass(app, end);
+    }
+}
+
+/// End the recording pass (one undo step) when playback stops, unless it is held open for the waiting input.
 pub fn on_stop(app: &mut FilmcraftApp) {
+    if !app.session.mcrec.held() {
+        end_pass(app, app.session.playhead());
+    }
+}
+
+fn end_pass(app: &mut FilmcraftApp, t: Tick) {
     if app.session.mcrec.active() {
-        let t = app.session.playhead();
         match app.session.execute("multicam.recordStop", json!({"time": t.0})) {
             Ok(v) if v["cuts"].as_u64().unwrap_or(0) > 0 => app.ui.status = tlf!("Recorded {n} multi-camera cut(s)", n = v["cuts"]),
             Ok(_) => {}

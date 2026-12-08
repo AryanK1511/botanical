@@ -46,12 +46,17 @@ pub(super) fn queue_column(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect
                     let file = std::path::Path::new(it["path"].as_str().unwrap_or("")).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
                     ui.label(egui::RichText::new(format!("{} → {file}", it["sequenceName"].as_str().unwrap_or(""))).size(12.0).color(t.text));
                     let preset = it["preset"].as_str().filter(|s| !s.is_empty()).unwrap_or(CUSTOM);
+                    // how far an export that ran got before it stopped
+                    let reached = it["job"].as_u64().and(it["progress"].as_f64()).map(|p| format!("{:.0}", p * 100.0));
                     let (label, col) = match status {
                         "ready" => (tl!("Ready").to_string(), t.text_dim),
                         "encoding" => (encoding.get(&id).cloned().unwrap_or_default(), t.accent),
                         "done" => (tl!("Done").to_string(), t.render_green),
-                        "failed" => (tlf!("Failed: {e}", e = it["error"].as_str().unwrap_or("")), t.danger),
-                        _ => (tl!("Cancelled").to_string(), t.text_faint),
+                        "failed" => {
+                            let e = it["error"].as_str().unwrap_or("");
+                            (reached.map_or_else(|| tlf!("Failed: {e}", e = e), |n| tlf!("Failed at {n}%: {e}", n = n, e = e)), t.danger)
+                        }
+                        _ => (reached.map_or_else(|| tl!("Cancelled").to_string(), |n| tlf!("Cancelled at {n}%", n)), t.text_faint),
                     };
                     if status == "encoding" {
                         // the progress and the time left on a line of their own: the column is narrow, and a wrapped "· 15 s left" reads badly

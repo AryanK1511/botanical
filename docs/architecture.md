@@ -668,7 +668,9 @@ multi-camera clip = nested source + TrackItem::multicam {enabled, angle}
   playback in the Multi-Camera view runs `multicam.recordStart`; each key/click is a
   `multicam.cut` that is applied at once (the program shows it) by re-applying the whole pass to
   the project from before the pass (`edit_merged`), so a pass is one undo step; Stop runs
-  `multicam.recordStop`, which ends the last angle at the stop point. Through edits inside the
+  `multicam.recordStop`, which ends the last angle at the stop point. When playback stops by itself, the UI
+  runs it with `hold: true` first, so a camera key already waiting in the input still cuts on the last frame
+  played, in the same undo step. The pass ends after that UI pass, or before any other editing command. Through edits inside the
   recorded range are healed, so pressing the angle already showing adds no edit. Flatten replaces
   a clip by the clip(s) its angle shows (outer effects carried over; linked pairs stay linked).
 

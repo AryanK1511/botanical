@@ -165,6 +165,51 @@ fn recording_a_touch_pass_from_the_fader() {
     d.snapshot("mixer-audio-workspace", None);
 }
 
+/// Escape while a fader or knob is held takes the move back, and the rest of the same drag is ignored: nothing is
+/// committed while stopped, and an automation pass keeps the earlier move only.
+#[test]
+fn escape_takes_back_a_held_mixer_control() {
+    let escape = |d: &mut Driver| {
+        let key = |pressed| egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+        d.harness.input_mut().events.extend([key(true), key(false)]);
+        d.frames(1);
+    };
+    let mut d = Driver::demo();
+    d.ok("ui.set", json!({"workspace": "Audio"}));
+    d.frames(3);
+    let (before, undo) = (d.app().session.project.clone(), d.undo_len());
+    for id in ["mixer.A1.fader", "mixer.A1.pan"] {
+        d.drag_frames(id, 60.0, 6, |d, i| {
+            if i == 3 {
+                assert!(d.app().session.previews.live.is_active(), "{id} is held");
+                escape(d);
+                assert!(!d.app().session.previews.live.is_active(), "{id}: Escape lets go at once");
+            }
+        });
+        assert_eq!(*d.app().session.project, *before, "{id}: nothing is committed");
+        assert_eq!(d.undo_len(), undo);
+    }
+
+    // in a pass: the first move is recorded, the second is taken back
+    d.exec("mixer.setStrip", json!({"strip": "A1", "mode": "Touch"}));
+    d.exec("playhead.set", json!({"seconds": 1.0}));
+    d.exec("mixer.recordStart", json!({}));
+    d.drag_frames("mixer.A1.fader", 30.0, 5, |d, i| {
+        d.exec("playhead.set", json!({"seconds": 1.0 + 0.1 * i as f64}));
+    });
+    let kept = d.app().session.mixrec.gestures[0].points.clone();
+    d.drag_frames("mixer.A1.fader", 80.0, 6, |d, i| {
+        d.exec("playhead.set", json!({"seconds": 4.0 + 0.1 * i as f64}));
+        if i == 3 {
+            assert!(d.app().session.mixrec.gestures[0].points.len() > kept.len(), "the second move is being recorded");
+            escape(d);
+        }
+    });
+    assert_eq!(d.app().session.mixrec.gestures[0].points, kept, "only the first move is left");
+    d.exec("playhead.set", json!({"seconds": 6.0}));
+    assert_eq!(d.exec("mixer.recordStop", json!({}))["lanes"], 1);
+}
+
 #[test]
 fn clip_mixer_strips_follow_the_playhead() {
     let mut d = Driver::demo();

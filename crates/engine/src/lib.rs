@@ -882,6 +882,11 @@ impl Session {
         if self.exec_depth == 0 && journal && self.trim_play.active() {
             self.settle_trim_playback(id);
         }
+        // a live switching pass held open past its stop ends before any other edit, and before the
+        // project library saves the project being left
+        if self.exec_depth == 0 && journal && !multicam::keeps_held_pass(id) {
+            self.close_held_pass();
+        }
         if self.exec_depth == 0
             && matches!(
                 id,
@@ -1234,7 +1239,19 @@ impl Session {
         }
     }
 
+    /// Ends a live switching pass held open past its stop, as [`Session::execute`] does before an
+    /// edit: the pass is then one undo step like any other, and a later stop can't replay its cuts
+    /// over the state that undo or redo leaves (the History panel calls them directly).
+    fn close_held_pass(&mut self) {
+        if self.mcrec.held()
+            && let Err(e) = multicam::close_held(self)
+        {
+            self.log.push(panels::Level::Warning, "multicam.recordStop", e.to_string());
+        }
+    }
+
     pub fn undo(&mut self) -> Option<String> {
+        self.close_held_pass();
         let (label, prev, origin) = self.history.undo.pop()?;
         self.history.merge_key = None;
         let cur = std::mem::replace(&mut self.project, prev);
@@ -1246,6 +1263,7 @@ impl Session {
     }
 
     pub fn redo(&mut self) -> Option<String> {
+        self.close_held_pass();
         let (label, next, origin) = self.history.redo.pop()?;
         self.history.merge_key = None;
         let cur = std::mem::replace(&mut self.project, next);

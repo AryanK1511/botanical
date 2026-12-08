@@ -127,6 +127,20 @@ impl FilmcraftApp {
     }
 
     pub fn stop(&mut self) {
+        self.stop_transport();
+        panels::multicam::on_stop(self);
+        panels::voiceover::on_stop(self);
+    }
+
+    /// [`stop`](Self::stop) when playback runs into the end of the sequence or its stop point `end`: a multi-camera
+    /// pass is held open for the input that is already waiting. The hold comes last, because any other edit ends it.
+    fn stop_by_itself(&mut self, end: Option<Tick>) {
+        self.stop_transport();
+        panels::voiceover::on_stop(self);
+        panels::multicam::hold_at_stop(self, end);
+    }
+
+    fn stop_transport(&mut self) {
         self.playback.playing = false;
         self.playback.tts_preview = false;
         self.playback.stop_at = None;
@@ -149,8 +163,6 @@ impl FilmcraftApp {
                 self.ui.status = e.to_string();
             }
         }
-        panels::multicam::on_stop(self);
-        panels::voiceover::on_stop(self);
     }
 
     /// [`stop`](Self::stop) for a press or drag that moves the playhead (a scrub bar, a ruler).
@@ -344,8 +356,9 @@ impl FilmcraftApp {
         };
         let reverse_end = if exporting { lo } else { Tick::ZERO };
         if let Some(end) = self.playback.stop_at.filter(|e| !exporting && t >= *e && self.playback.speed > 0.0 && !looping) {
-            self.session.set_playhead(self.playback.rest_at.unwrap_or(end));
-            self.stop();
+            let rest = self.playback.rest_at;
+            self.session.set_playhead(rest.unwrap_or(end));
+            self.stop_by_itself(rest.is_none().then_some(end));
         } else if t >= hi && self.playback.speed > 0.0 && (exporting || looping || !self.session.voiceover.recording()) {
             // a voice-over take keeps playing (and recording) into the empty timeline past the end
             if looping {
@@ -353,7 +366,7 @@ impl FilmcraftApp {
                 self.play(self.playback.speed);
             } else {
                 self.session.set_playhead(hi - rate.frame_duration());
-                self.stop();
+                self.stop_by_itself(None);
             }
         } else if t <= reverse_end && self.playback.speed < 0.0 {
             self.session.set_playhead(reverse_end);
