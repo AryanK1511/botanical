@@ -511,6 +511,7 @@ pub(crate) fn search_field_sized(ui: &mut Ui, text: &mut String, hint: &str, siz
                 .hint_text(hint)
                 .frame(egui::Frame::NONE)
                 .desired_width(inner.width())
+                .min_size(vec2(0.0, inner.height()))
                 .font(Tokens::ui(12.0))
                 .align(egui::Align2::LEFT_CENTER),
         ),
@@ -683,14 +684,13 @@ pub fn tabular_label(ui: &mut egui::Ui, text: &str, font: &egui::FontId, color: 
 mod tests {
     use super::*;
 
-    /// The vertical centres of the text shapes `search_field` draws, for a field 22 points tall
-    /// drawn at the top of the Ui (its centre is at y = 11).
-    fn search_text_centres(text: &str) -> Vec<f32> {
+    /// The vertical centres of the text shapes drawn in a search field at the top of the Ui.
+    fn search_text_centres(text: &str, height: f32) -> Vec<f32> {
         let ctx = egui::Context::default();
         let t = Tokens::default();
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 200.0))), ..Default::default() }, |ui| {
             let mut value = text.to_string();
-            search_field(ui, &mut value, "Search", 200.0, &t);
+            search_field_sized(ui, &mut value, "Search", vec2(200.0, height), egui::CornerRadius::same(4), &t);
         });
         out.textures_delta.clear();
         out.shapes
@@ -724,11 +724,13 @@ mod tests {
 
     #[test]
     fn the_text_of_a_search_field_is_centred_vertically_in_it() {
-        for text in ["", "effects"] {
-            let centres = search_text_centres(text);
-            assert!(!centres.is_empty(), "no text drawn for {text:?}");
-            for c in centres {
-                assert!((c - 11.0).abs() <= 1.0, "{text:?}: text centred at {c}, the field's centre is 11");
+        for height in [22.0, 28.0] {
+            for text in ["", "effects"] {
+                let centres = search_text_centres(text, height);
+                assert!(!centres.is_empty(), "no text drawn for {text:?}");
+                for c in centres {
+                    assert!((c - height / 2.0).abs() <= 1.0, "{text:?}: text centred at {c} in a {height}-point field");
+                }
             }
         }
     }

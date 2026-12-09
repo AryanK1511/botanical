@@ -1,5 +1,5 @@
-//! Project panel (M12.7): bins and items in List, Icon or Freeform view, with the breadcrumb, search
-//! and selection count, the Preview Area, the footer (views, thumbnail size, Sort Icons, Automate to
+//! Project panel (M12.7): bins and items in List, Icon or Freeform view, with a media toolbar,
+//! a bin path and selection count, the Preview Area, the footer (thumbnail size, Sort Icons, Automate to
 //! Sequence, Find, New Bin, New Item, Clear) and the panel menu.
 //!
 //! View settings, columns, sorting and view presets are engine preferences
@@ -96,6 +96,7 @@ pub struct ProjectPanelUi {
     pub rename: Option<Rename>,
     pub dialog: Option<ProjectDialog>,
     pub hover: Option<Hover>,
+    pub media_filter: MediaFilter,
     /// List view column being resized and its width so far; the preference is written on release.
     #[serde(skip)]
     pub column_drag: Option<(String, f32)>,
@@ -106,6 +107,50 @@ pub struct ProjectPanelUi {
     /// draws its view (once; cleared after that draw).
     #[serde(skip)]
     pub reveal: Option<u64>,
+}
+
+impl ProjectPanelUi {
+    pub(super) fn is_filtering(&self, query: &str) -> bool {
+        !query.is_empty() || self.media_filter != MediaFilter::All
+    }
+}
+
+/// The types of items shown in the Project panel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MediaFilter {
+    #[default]
+    All,
+    Video,
+    Audio,
+    Images,
+    Sequences,
+}
+
+impl MediaFilter {
+    pub(super) fn matches(self, project: &filmcraft_project::Project, kind: &ItemKind) -> bool {
+        use filmcraft_media::MediaKind;
+
+        if self == Self::All {
+            return true;
+        }
+        let kind = match kind {
+            ItemKind::Subclip { parent, .. } => project.item(*parent).map_or(kind, |source| &source.kind),
+            _ => kind,
+        };
+        let category = match kind {
+            ItemKind::Media(clip) => match clip.info.kind {
+                MediaKind::Movie => Self::Video,
+                MediaKind::AudioOnly => Self::Audio,
+                MediaKind::Still | MediaKind::ImageSequence => Self::Images,
+                MediaKind::Synthetic if !clip.info.has_video() && clip.info.has_audio() => Self::Audio,
+                MediaKind::Synthetic => Self::Video,
+            },
+            ItemKind::Sequence(_) => Self::Sequences,
+            _ => return false,
+        };
+        self == category
+    }
 }
 
 /// Which panel instance a view belongs to.
@@ -130,7 +175,7 @@ pub struct View {
 
 pub type Actions = Vec<(String, Value)>;
 
-const HEADER_H: f32 = 26.0;
+const TOOLBAR_H: f32 = 28.0;
 const FOOTER_H: f32 = 32.0;
 const PREVIEW_H: f32 = 92.0;
 
@@ -269,10 +314,10 @@ pub fn visible_items(app: &FilmcraftApp, inst: Inst) -> Vec<ItemId> {
 /// The command Select All (Cmd+A) runs with the Project panel focused: the items of the shown
 /// bin, plus those of sub-bins twirled open in List view (`project.selectAll {bin, expanded}`).
 /// Items in closed bins and in bins of other tabs stay unselected, as in Premiere (#456). While a
-/// search filters the panel, exactly the rows it shows (`project.select {items}`).
+/// search or media filter is active, select exactly the items shown (`project.select {items}`).
 pub fn select_all_command(app: &FilmcraftApp) -> (String, Value) {
     let inst = shown_inst(app);
-    if !app.ui.project_search.is_empty() {
+    if app.ui.project_panel.is_filtering(&app.ui.project_search) {
         let items: Vec<u64> = visible_items(app, inst).into_iter().map(|i| i.0).collect();
         return ("project.select".into(), json!({"items": items}));
     }
@@ -395,110 +440,241 @@ fn run(app: &mut FilmcraftApp, ctx: &egui::Context, actions: Actions) {
     }
 }
 
-/// One panel instance: breadcrumb, search, Preview Area, the view, footer.
-fn body(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, v: &View, actions: &mut Actions) {
+fn toolbar_icon(
+    app: &mut FilmcraftApp,
+    ui: &egui::Ui,
+    rect: Rect,
+    prefix: &str,
+    (id, label, icon): (&str, &str, Icon),
+    selected: Option<bool>,
+) -> egui::Response {
     let t = app.tokens;
-    let pre = v.prefix.clone();
-    // breadcrumb: up one level, project file and bin path
-    let head = Rect::from_min_size(rect.min + vec2(8.0, 2.0), vec2(rect.width() - 16.0, HEADER_H - 2.0));
-    let root_id = app.session.project.root.id;
+    let resp = ui.interact(rect, egui::Id::unique((prefix, id)), Sense::click()).on_hover_text(label);
+    resp.widget_info(|| match selected {
+        Some(on) => egui::WidgetInfo::selected(egui::Role::Button, true, on, label),
+        None => egui::WidgetInfo::labeled(egui::Role::Button, true, label),
+    });
+    app.auto.add_response(&format!("{prefix}.{id}"), &resp, label);
+    let ink = if selected == Some(true) {
+        ui.painter().rect_filled(rect, t.radius_sm, t.accent);
+        crate::theme::accent_ink(t.accent)
+    } else {
+        if resp.hovered() {
+            ui.painter().rect_filled(rect, t.radius_sm, t.hover);
+        }
+        t.icon
+    };
+    icons::paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(16.0, 16.0)), icon, ink);
+    if resp.has_focus() {
+        ui.painter().rect_stroke(rect, t.radius_sm, Stroke::new(1.5, t.focus), egui::StrokeKind::Inside);
+    }
+    resp
+}
+
+fn toolbar_popup(resp: &egui::Response, contents: impl FnOnce(&mut egui::Ui, bool)) {
+    let keyboard = resp.clicked() && !resp.clicked_by(egui::PointerButton::Primary);
+    let restore = resp.id.with("restore-focus");
+    if keyboard {
+        resp.ctx.data_mut(|d| d.insert_temp(restore, true));
+    }
+    let shown = egui::Popup::menu(resp).show(|ui| contents(ui, keyboard)).is_some();
+    resp.ctx.accesskit_node_builder(resp.id, |node| {
+        node.set_has_popup(egui::accesskit::HasPopup::Menu);
+        node.set_expanded(shown);
+    });
+    if !shown && resp.ctx.data_mut(|d| d.remove_temp::<bool>(restore)).is_some() {
+        resp.request_focus();
+    }
+}
+
+fn toolbar(app: &mut FilmcraftApp, parent: &mut egui::Ui, bar: Rect, v: &View, actions: &mut Actions) {
+    use crate::panels::keyboard::FOCUS_SEARCH;
+
+    let t = app.tokens;
+    let pre = &v.prefix;
+    let ui = &mut parent.new_child(
+        egui::UiBuilder::new().max_rect(bar).id_salt((pre, "toolbar")).accessibility_role(egui::Role::Toolbar).accessibility_label(tl!("Project Toolbar")),
+    );
+    ui.set_clip_rect(bar.intersect(ui.clip_rect()));
+    let slot_width = (bar.width() / 5.0).clamp(0.0, TOOLBAR_H);
+    let gap = ((bar.width() - 5.0 * slot_width) / 4.0).clamp(0.0, 4.0);
+    let slot = |i: f32| Rect::from_min_size(pos2(bar.max.x - slot_width - (slot_width + gap) * i, bar.min.y), vec2(slot_width, TOOLBAR_H));
+    let search_id = egui::Id::unique((pre, "search"));
+    let open_id = search_id.with("open");
+    let focus_id = egui::Id::unique(FOCUS_SEARCH);
+    let focus_search = ui.data(|d| d.get_temp::<Rect>(focus_id)).is_some_and(|target| target.contains(bar.center()));
+    if focus_search {
+        ui.data_mut(|d| d.insert_temp(open_id, true));
+    }
+    let search_open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false) || !app.ui.project_search.is_empty();
+    if search_open {
+        let field = Rect::from_min_max(bar.min, pos2(slot(1.0).min.x - gap, bar.max.y));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(field).id_salt("search-field"));
+        let label = tl!("Search");
+        let resp = crate::widgets::search_field_sized(&mut child, &mut app.ui.project_search, label, field.size(), t.radius_sm.into(), &t);
+        app.auto.add_response(&format!("{pre}.search"), &resp, label);
+        if resp.has_focus() {
+            ui.painter().rect_stroke(field, t.radius_sm, Stroke::new(1.5, t.focus), egui::StrokeKind::Inside);
+        }
+        let close = toolbar_icon(app, ui, slot(1.0), pre, ("closeSearch", tl!("Close search"), Icon::Close), None);
+        if close.clicked() || ((resp.lost_focus() || close.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Escape))) {
+            app.ui.project_search.clear();
+            ui.data_mut(|d| d.remove::<bool>(open_id));
+            ui.memory_mut(|m| m.request_focus(search_id));
+            ui.ctx().request_repaint();
+        }
+    } else {
+        let import_label = tl!("Import");
+        let import_font = Tokens::semibold(12.0);
+        let import_text = ui.painter().layout_no_wrap(import_label.into(), import_font, t.text);
+        let available = (slot(3.0).min.x - 8.0 - bar.min.x).max(0.0);
+        let labeled = available >= import_text.size().x + 36.0;
+        let import_width = if labeled { import_text.size().x + 36.0 } else { slot_width };
+        let import_rect = Rect::from_min_size(bar.min, vec2(import_width, TOOLBAR_H));
+        let import = ui.interact(import_rect, egui::Id::unique((pre, "import-btn")), Sense::click()).on_hover_text(tl!("Import media files"));
+        import.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, import_label));
+        app.auto.add_response(&format!("{pre}.import"), &import, import_label);
+        let fill = if import.hovered() { t.hover } else { t.control_surface };
+        let border = if import.has_focus() { t.focus } else { t.field_border };
+        ui.painter().rect(import_rect, t.radius_sm, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+        let plus = pos2(import_rect.min.x + slot_width / 2.0, import_rect.center().y);
+        ui.painter().circle_filled(plus, 7.0, t.accent);
+        icons::paint(ui.painter(), Rect::from_center_size(plus, vec2(11.0, 11.0)), Icon::Plus, crate::theme::accent_ink(t.accent));
+        if labeled {
+            ui.painter().galley(pos2(plus.x + 12.0, plus.y - import_text.size().y / 2.0), import_text, t.text);
+        }
+        if import.clicked() {
+            actions.push(("file.import".into(), json!({"bin": v.bin.0})));
+        }
+
+        let preview = app.session.prefs.project_panel.preview_area;
+        let info = toolbar_icon(app, ui, slot(3.0), pre, ("info", tl!("Preview Area"), Icon::Info), Some(preview));
+        if info.clicked() {
+            actions.push(("project.view.set".into(), json!({"previewArea": !preview})));
+        }
+        let search = toolbar_icon(app, ui, slot(2.0), pre, ("search", tl!("Search"), Icon::Search), None);
+        ui.ctx().accesskit_node_builder(search.id, |node| node.set_expanded(false));
+        if search.clicked() {
+            ui.data_mut(|d| {
+                d.insert_temp(open_id, true);
+                d.insert_temp(focus_id, bar);
+            });
+            ui.ctx().request_repaint();
+        }
+        let modes = [(ViewMode::List, tl!("List View")), (ViewMode::Icon, tl!("Icon View")), (ViewMode::Freeform, tl!("Freeform View"))];
+        let icon = match v.mode {
+            ViewMode::List => Icon::ListView,
+            ViewMode::Icon => Icon::IconView,
+            ViewMode::Freeform => Icon::Freeform,
+        };
+        let view = toolbar_icon(app, ui, slot(1.0), pre, ("view", tl!("View"), icon), None);
+        toolbar_popup(&view, |ui, keyboard| {
+            for (mode, label) in modes {
+                let row = ui.selectable_label(v.mode == mode, label);
+                app.auto.add_response(&format!("{pre}.view.{mode:?}"), &row, label);
+                if keyboard && mode == ViewMode::List {
+                    row.request_focus();
+                }
+                if row.clicked() {
+                    set_mode(app, v.inst, mode, actions);
+                    ui.close();
+                }
+            }
+        });
+    }
+    let current = app.ui.project_panel.media_filter;
+    let filter = toolbar_icon(app, ui, slot(0.0), pre, ("filter", tl!("Filter media"), Icon::Filter), Some(current != MediaFilter::All));
+    if current != MediaFilter::All {
+        ui.painter().circle_filled(filter.rect.right_top() + vec2(-5.0, 5.0), 2.0, crate::theme::accent_ink(t.accent));
+    }
+    toolbar_popup(&filter, |ui, keyboard| {
+        for (kind, label) in [
+            (MediaFilter::All, tl!("All")),
+            (MediaFilter::Video, tl!("Video")),
+            (MediaFilter::Audio, tl!("Audio")),
+            (MediaFilter::Images, tl!("Images")),
+            (MediaFilter::Sequences, tl!("Sequences")),
+        ] {
+            let row = ui.selectable_label(current == kind, label);
+            app.auto.add_response(&format!("{pre}.filter.{kind:?}"), &row, label);
+            if keyboard && kind == MediaFilter::All {
+                row.request_focus();
+            }
+            if row.clicked() {
+                app.ui.project_panel.media_filter = kind;
+                ui.close();
+            }
+        }
+    });
+}
+
+fn bin_status(app: &mut FilmcraftApp, ui: &mut egui::Ui, row: Rect, v: &View, query: &str) {
+    let pre = &v.prefix;
+    let t = app.tokens;
     let top = match v.inst {
-        Inst::Main => root_id,
+        Inst::Main => app.session.project.root.id,
         Inst::Tab(k) => BinId(app.ui.project_panel.tabs[k].bin),
     };
-    let up = Rect::from_min_size(pos2(head.min.x, head.center().y - 11.0), vec2(24.0, 22.0));
-    let up_resp = ui.interact(up, egui::Id::unique((&pre, "up")), Sense::click()).on_hover_text(tl!("Up one level"));
-    app.auto.add(&format!("{pre}.up"), up, "Up one level");
-    let can_up = v.bin != top;
-    // a bordered button while there is a level to go up to, so it reads as clickable
-    if can_up {
-        ui.painter().rect_filled(up, 3.0, if up_resp.hovered() { t.hover } else { t.field_bg });
-        ui.painter().rect_stroke(up, 3.0, Stroke::new(1.0, t.field_border), egui::StrokeKind::Inside);
+    let mut left = row.min.x;
+    if v.bin != top {
+        let up = Rect::from_min_size(row.min, vec2(24.0, row.height()));
+        let resp = toolbar_icon(app, ui, up, pre, ("up", tl!("Up one level"), Icon::ArrowUp), None);
+        if resp.clicked() {
+            let parent = parent_bin(&app.session.project.root, v.bin);
+            navigate(app, v.inst, parent.map(|b| b.0));
+        }
+        left = up.max.x + 4.0;
     }
-    icons::paint(ui.painter(), Rect::from_center_size(up.center(), vec2(14.0, 14.0)), Icon::ArrowUp, if can_up { t.text } else { t.text_faint });
-    if up_resp.clicked() && can_up {
-        let parent = parent_bin(&app.session.project.root, v.bin);
-        navigate(app, v.inst, parent.map(|b| b.0));
-    }
-    let mut crumb = app
-        .session
-        .path
-        .as_deref()
-        .and_then(|path| std::path::Path::new(path).file_name())
-        .map_or_else(|| format!("{}.{}", app.session.project.name, filmcraft_engine::PROJECT_EXTENSION), |name| name.to_string_lossy().into_owned());
-    for b in bin_path(&app.session.project.root, v.bin) {
-        crumb.push_str(" / ");
-        crumb.push_str(&b);
-    }
-    let import_label = tl!("Import");
-    let import_w = 74.0;
-    let import_rect = Rect::from_min_size(pos2(head.max.x - import_w, head.center().y - 11.0), vec2(import_w, 22.0));
-    let import_resp = ui
-        .interact(import_rect, egui::Id::unique((&pre, "import-btn")), Sense::click())
-        .on_hover_text(tl!("Import media files"))
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    import_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, import_label));
-    app.auto.add_response(&format!("{pre}.import"), &import_resp, import_label);
-    let import_fill = if import_resp.hovered() { t.hover } else { t.control_surface };
-    let import_border = if import_resp.has_focus() {
-        Stroke::new(1.5, t.focus)
-    } else if import_resp.hovered() {
-        Stroke::new(1.0, t.accent)
+
+    let selection = &app.session.state.project_selection;
+    let (total, sel) = if app.ui.project_panel.is_filtering(query) {
+        let items = crate::panels::project_views::items_in_view(app, v, query);
+        (items.len(), items.iter().filter(|id| selection.contains(id)).count())
     } else {
-        Stroke::new(1.0, t.separator)
+        (count_items(app, v.bin), selection.len())
     };
-    ui.painter().rect(import_rect, 4.0, import_fill, import_border, egui::StrokeKind::Inside);
-    let plus_c = pos2(import_rect.min.x + 13.0, import_rect.center().y);
-    ui.painter().circle_filled(plus_c, 6.5, t.accent);
-    let plus_ink = Stroke::new(1.4, crate::theme::accent_ink(t.accent));
-    ui.painter().line_segment([pos2(plus_c.x - 3.2, plus_c.y), pos2(plus_c.x + 3.2, plus_c.y)], plus_ink);
-    ui.painter().line_segment([pos2(plus_c.x, plus_c.y - 3.2), pos2(plus_c.x, plus_c.y + 3.2)], plus_ink);
-    ui.painter().text(pos2(plus_c.x + 11.0, import_rect.center().y), Align2::LEFT_CENTER, import_label, Tokens::semibold(11.5), t.text);
-    if import_resp.clicked() || (import_resp.has_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter))) {
-        actions.push(("file.import".into(), json!({"bin": v.bin.0})));
-    }
-
+    let count = match (sel, total) {
+        (0, 1) => tl!("1 item").to_owned(),
+        (1, 1) => tl!("1 item selected").to_owned(),
+        (0, _) => tlf!("{total} items", total),
+        _ => tlf!("{sel} of {total} items selected", sel, total),
+    };
     let fs = font(app);
-    let crumb_clip = Rect::from_min_max(head.min, pos2((import_rect.min.x - 6.0).max(head.min.x), head.max.y));
-    let cr = ui.painter().with_clip_rect(crumb_clip);
-    cr.text(pos2(up.max.x + 8.0, head.center().y), Align2::LEFT_CENTER, &crumb, Tokens::ui(fs - 0.5), t.text_dim);
-    app.auto.add(&format!("{pre}.breadcrumb"), crumb_clip, &crumb);
+    let count_text = egui::RichText::new(&count).size(fs - 1.0).color(t.text_dim);
+    let status_width = ui.painter().layout_no_wrap(count.clone(), Tokens::ui(fs - 1.0), t.text_dim).size().x + 2.0;
+    let count_rect = Rect::from_min_max(pos2((row.max.x - status_width).max(left), row.min.y), row.max);
+    let status = ui.put(count_rect, egui::Label::new(count_text).truncate().halign(egui::Align::RIGHT));
+    ui.ctx().accesskit_node_builder(status.id, |node| node.set_live(egui::accesskit::Live::Polite));
+    app.auto.add(&format!("{pre}.count"), count_rect, &count);
 
-    // search row: field, Find, item count
-    let row = Rect::from_min_size(pos2(rect.min.x + 8.0, head.max.y + 2.0), vec2(rect.width() - 16.0, 24.0));
-    let sw = (row.width() * 0.45).clamp(80.0, 240.0);
-    let search_rect = Rect::from_min_size(row.min, vec2(sw, 22.0));
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(search_rect).id_salt((&pre, "search")));
-    let mut q = app.ui.project_search.clone();
-    crate::widgets::search_field(&mut child, &mut q, tl!("Search"), search_rect.width(), &t);
-    app.ui.project_search = q;
-    app.auto.add(&format!("{pre}.search"), search_rect, "Search");
-    let find = Rect::from_min_size(pos2(search_rect.max.x + 8.0, row.min.y), vec2(24.0, 22.0));
-    let fr = ui.interact(find, egui::Id::unique((&pre, "find")), Sense::click()).on_hover_text(tl!("Find…"));
-    app.auto.add(&format!("{pre}.find"), find, "Find…");
-    if fr.hovered() {
-        ui.painter().rect_filled(find, 3.0, t.hover);
+    let crumb = bin_path(&app.session.project.root, v.bin).join(" / ");
+    if !crumb.is_empty() {
+        let crumb_rect = Rect::from_min_max(pos2(left, row.min.y), pos2((count_rect.min.x - 8.0).max(left), row.max.y));
+        let label = egui::Label::new(egui::RichText::new(&crumb).size(fs - 0.5).color(t.text_dim)).truncate();
+        ui.put(crumb_rect, label);
+        app.auto.add(&format!("{pre}.breadcrumb"), crumb_rect, &crumb);
     }
-    icons::paint(ui.painter(), find.shrink(4.0), Icon::Search, t.icon);
-    if fr.clicked() {
-        actions.push(("edit.find".into(), json!({})));
-    }
+}
+
+/// One panel instance: toolbar, bin status, Preview Area, the view and footer.
+fn body(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, v: &View, actions: &mut Actions) {
+    let t = app.tokens;
+    let pre = &v.prefix;
+    let bar = Rect::from_min_size(rect.min + vec2(8.0, 6.0), vec2(rect.width() - 16.0, TOOLBAR_H));
+    toolbar(app, ui, bar, v, actions);
     let filter = app.ui.project_search.to_ascii_lowercase();
-    let total = count_items(app, v.bin);
-    let sel = app.session.state.project_selection.len();
-    let count = if sel > 0 { tlf!("{sel} of {total} items selected", sel, total) } else { tlf!("{total} items", total) };
-    ui.painter().text(pos2(row.max.x, row.center().y - 1.0), Align2::RIGHT_CENTER, &count, Tokens::ui(fs - 1.0), t.text_dim);
-    app.auto.add(&format!("{pre}.count"), Rect::from_min_max(pos2(row.max.x - 160.0, row.min.y), row.max), &count);
+    let row = Rect::from_min_size(pos2(bar.min.x, bar.max.y + 4.0), vec2(bar.width(), 24.0));
+    bin_status(app, ui, row, v, &filter);
 
-    let mut y = row.max.y + 6.0;
+    let mut y = row.max.y + 4.0;
     if app.session.prefs.project_panel.preview_area {
         let pr = Rect::from_min_size(pos2(rect.min.x + 8.0, y), vec2(rect.width() - 16.0, PREVIEW_H));
-        preview_area(app, ui, pr, &pre);
+        preview_area(app, ui, pr, pre);
         y = pr.max.y + 6.0;
     }
     let content = Rect::from_min_max(pos2(rect.min.x + 4.0, y), pos2(rect.max.x - 4.0, rect.max.y - FOOTER_H));
     ui.painter().rect_filled(content, 4.0, t.panel_bg.gamma_multiply(0.92));
-    let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content).id_salt((&pre, "content")));
+    let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content).id_salt((pre, "content")));
     cui.set_clip_rect(content.intersect(ui.clip_rect()));
     match v.mode {
         ViewMode::List => crate::panels::project_views::list_view(app, &mut cui, content, v, &filter, actions),
@@ -664,30 +840,10 @@ pub fn quantize(t: filmcraft_time::Tick) -> filmcraft_time::Tick {
 fn footer(app: &mut FilmcraftApp, ui: &mut egui::Ui, bar: Rect, v: &View, actions: &mut Actions) {
     let t = app.tokens;
     let pre = &v.prefix;
-    let mut x = bar.min.x + 6.0;
-    for (icon, mode, tip) in [
-        (Icon::ListView, ViewMode::List, tl!("List View")),
-        (Icon::IconView, ViewMode::Icon, tl!("Icon View")),
-        (Icon::Freeform, ViewMode::Freeform, tl!("Freeform View")),
-    ] {
-        let r = Rect::from_min_size(pos2(x, bar.min.y + 5.0), vec2(26.0, 22.0));
-        let resp = ui.interact(r, egui::Id::unique((pre, "pv", tip)), Sense::click()).on_hover_text(tip);
-        app.auto.add(&format!("{pre}.view.{mode:?}"), r, tip);
-        if v.mode == mode {
-            ui.painter().rect_filled(r, 4.0, t.pressed);
-        } else if resp.hovered() {
-            ui.painter().rect_filled(r, 4.0, t.hover);
-        }
-        icons::paint(ui.painter(), r.shrink(5.0), icon, if v.mode == mode { t.icon_active } else { t.icon });
-        if resp.clicked() {
-            set_mode(app, v.inst, mode, actions);
-        }
-        x += 28.0;
-    }
     // thumbnail size: in UI state while dragging, saved on release (had the drag changed the
     // preferences already, the command would see nothing new and not write preferences.json)
     let sw = (bar.width() - 300.0).clamp(40.0, 120.0);
-    let sr = Rect::from_min_size(pos2(x + 8.0, bar.min.y + 8.0), vec2(sw, 16.0));
+    let sr = Rect::from_min_size(pos2(bar.min.x + 12.0, bar.min.y + 8.0), vec2(sw, 16.0));
     let mut sz = v.icon_size;
     // it sizes Icon view's cards, the Freeform canvas and List view's thumbnails (#3774): a List
     // without thumbnails has nothing for it to size
@@ -712,7 +868,7 @@ fn footer(app: &mut FilmcraftApp, ui: &mut egui::Ui, bar: Rect, v: &View, action
             actions.push(("project.view.set".into(), json!({"iconSize": sz})));
         }
     }
-    x = sr.max.x + 6.0;
+    let x = sr.max.x + 6.0;
     // Sort Icons (Icon view)
     if v.mode == ViewMode::Icon {
         let r = Rect::from_min_size(pos2(x, bar.min.y + 5.0), vec2(24.0, 22.0));
