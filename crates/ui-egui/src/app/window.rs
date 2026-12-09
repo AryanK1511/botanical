@@ -163,6 +163,7 @@ impl FilmcraftApp {
         // the item's row may be below or above what the panel shows: it scrolls there (#4760)
         self.ui.project_panel.reveal = found.then_some(item.0);
         self.ui.project_search.clear();
+        self.ui.project_panel.media_filter = crate::panels::project::MediaFilter::All;
         self.show_panel(PanelKind::Project);
     }
 }

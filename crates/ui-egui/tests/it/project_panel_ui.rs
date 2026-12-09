@@ -228,7 +228,7 @@ fn icon_view_hover_scrub_sets_in_and_out() {
     d.click(&format!("project.bin.{bin}"));
     double_click_bin(&mut d, bin, false);
     assert_eq!(d.app().ui.project_panel.bin, Some(bin));
-    assert!(d.label("project.breadcrumb").ends_with("/ Footage"));
+    assert_eq!(d.label("project.breadcrumb"), "Footage");
     let card = format!("project.item.{}", items[0]);
     d.wait_for(&card);
     d.ok("ui.set", json!({"focused": "Project"}));
@@ -594,6 +594,57 @@ fn native_menu_select_all_acts_on_the_focused_project_panel() {
     assert_eq!(d.app().session.state.selection, timeline, "and leaves the timeline selection alone");
 }
 
+#[test]
+fn project_search_expands_in_place_and_keeps_the_media_filter_available() {
+    use egui::accesskit::{Role, Toggled};
+    use egui_kittest::kittest::NodeT;
+
+    let mut d = Driver::demo();
+    d.ok("ui.panel.show", json!({"panel": "Project"}));
+    d.exec("project.view.set", json!({"view": "icon"}));
+    d.frames(3);
+    let toolbar = d.harness.get_by_role_and_label(Role::Toolbar, "Project Toolbar");
+    for label in ["Import", "Preview Area", "Search", "View", "Filter media"] {
+        let _ = toolbar.get_by_role_and_label(Role::Button, label);
+    }
+    assert!(!d.has("project.breadcrumb"), "the root does not repeat the project name");
+    let import = d.rect("project.import");
+    let filter = d.rect("project.filter");
+    assert_eq!(import[1], filter[1]);
+    d.snapshot("project-toolbar", Some("panel.Project"));
+
+    d.ok("ui.focus", json!({"id": "project.search"}));
+    d.frames(2);
+    d.key("Enter");
+    assert!(d.harness.get_by_role_and_label(Role::TextInput, "Search").is_focused());
+    assert!(!d.has("project.import"));
+    let field = d.rect("project.search");
+    assert!(field[0] < filter[0] && field[0] + field[2] < filter[0]);
+    assert_eq!(d.rect("project.filter"), filter);
+    d.ok("ui.type", json!({"text": "sunset ocean"}));
+    d.frames(2);
+    assert!(!filmcraft_ui_egui::panels::project::visible_items(d.app(), filmcraft_ui_egui::panels::project::Inst::Main).is_empty());
+    d.snapshot("project-toolbar-search", Some("panel.Project"));
+    d.key("Escape");
+    assert!(d.harness.get_by_role_and_label(Role::Button, "Search").is_focused());
+    assert!(d.app().ui.project_search.is_empty());
+
+    d.ok("ui.menu.invoke", json!({"id": "window.openSearch"}));
+    d.frames(2);
+    assert!(d.harness.get_by_role_and_label(Role::TextInput, "Search").is_focused());
+    d.click("project.filter");
+    d.click("project.filter.Sequences");
+    assert_eq!(d.harness.get_by_role_and_label(Role::Button, "Filter media").accesskit_node().toggled(), Some(Toggled::True));
+    let items = filmcraft_ui_egui::panels::project::visible_items(d.app(), filmcraft_ui_egui::panels::project::Inst::Main);
+    assert!(!items.is_empty());
+    assert!(items.iter().all(|id| d.app().session.project.item(*id).is_some_and(|it| matches!(it.kind, filmcraft_project::ItemKind::Sequence(_)))));
+    d.click("project.closeSearch");
+    assert!(d.has("project.import"));
+    d.click("project.filter");
+    d.click("project.filter.All");
+    assert_eq!(d.harness.get_by_role_and_label(Role::Button, "Filter media").accesskit_node().toggled(), Some(Toggled::False));
+}
+
 /// Select All while typing in the Project panel's search selects the typed text, not the clips: on
 /// macOS the native menu takes Cmd+A before the field sees the key and sent Edit ▸ Select All,
 /// which selected every clip on the timeline. Typing after it replaces the search.
@@ -658,7 +709,7 @@ fn a_dragged_bin_nests_in_another_and_back_out() {
 }
 
 #[test]
-fn footer_buttons_are_wired() {
+fn project_toolbar_and_footer_buttons_are_wired() {
     let mut d = project_driver();
     let bins0 = d.app().session.project.root.children.len();
     d.click("project.button.file.newBin");
@@ -677,9 +728,11 @@ fn footer_buttons_are_wired() {
     d.click("project.button.project.delete");
     assert_eq!(d.app().session.project.items.len(), n0, "Clear removes the selected new matte");
     for v in ["List", "Icon", "Freeform"] {
+        d.click("project.view");
         d.click(&format!("project.view.{v}"));
         assert_eq!(format!("{:?}", d.app().session.prefs.project_panel.view.mode), v);
     }
+    d.click("project.view");
     d.click("project.view.Icon");
     assert!(d.has("project.sortIcons"));
     d.click("project.sortIcons");

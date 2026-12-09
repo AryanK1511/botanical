@@ -67,6 +67,7 @@ pub enum Icon {
     Audio,
     Image,
     Search,
+    Filter,
     ListView,
     IconView,
     Freeform,
@@ -719,6 +720,7 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             pen.fill(&[(2.0, 3.5), (8.0, 8.0), (2.0, 12.5)]);
             pen.fill(&[(8.0, 3.5), (14.0, 8.0), (8.0, 12.5)]);
         }
+        Filter => pen.line(&[(2.0, 3.0), (14.0, 3.0), (10.0, 8.0), (10.0, 12.0), (6.0, 14.0), (6.0, 8.0), (2.0, 3.0)]),
         SortIcons => {
             for (i, w) in [12.0, 9.5, 7.0, 4.5].iter().enumerate() {
                 let y = 3.5 + i as f32 * 3.0;
@@ -868,6 +870,7 @@ mod tests {
         Audio,
         Image,
         Search,
+        Filter,
         ListView,
         IconView,
         Freeform,

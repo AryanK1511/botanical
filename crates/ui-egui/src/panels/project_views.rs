@@ -120,7 +120,9 @@ fn offline_badge(app: &mut FilmcraftApp, ui: &egui::Ui, rect: Rect, pre: &str, i
 }
 
 fn matches_filter(app: &FilmcraftApp, id: ItemId, filter: &str) -> bool {
-    app.session.project.item(id).is_some_and(|i| pp::listed(&app.session.project, i) && name_matches(&i.name, filter))
+    app.session.project.item(id).is_some_and(|i| {
+        pp::listed(&app.session.project, i) && app.ui.project_panel.media_filter.matches(&app.session.project, &i.kind) && name_matches(&i.name, filter)
+    })
 }
 
 /// The search finds a name holding every word typed, in any order: "comedy manager smiling" finds
@@ -148,7 +150,7 @@ pub fn items_in_view(app: &FilmcraftApp, v: &View, filter: &str) -> Vec<ItemId> 
             fn walk(app: &FilmcraftApp, b: &Bin, sort: &SortSpec, filter: &str, out: &mut Vec<ItemId>) {
                 let (bins, items) = pp::bin_children(&app.session.project, b, sort);
                 for bid in bins {
-                    if (app.ui.expanded_bins.contains(&bid.0) || !filter.is_empty())
+                    if (app.ui.expanded_bins.contains(&bid.0) || app.ui.project_panel.is_filtering(filter))
                         && let Some(sub) = app.session.project.root.find_bin(bid)
                     {
                         walk(app, sub, sort, filter, out);
@@ -174,11 +176,11 @@ pub fn items_in_view(app: &FilmcraftApp, v: &View, filter: &str) -> Vec<ItemId> 
     }
 }
 
-/// Icon view order: Sort Icons column, else the bin's order (User Order). A search shows matches
+/// Icon view order: Sort Icons column, else the bin's order (User Order). Filtering shows matches
 /// from sub-bins too.
 fn icon_order(app: &FilmcraftApp, bin: &Bin, filter: &str) -> Vec<ItemId> {
     let mut ids = Vec::new();
-    if filter.is_empty() {
+    if !app.ui.project_panel.is_filtering(filter) {
         for e in &bin.children {
             if let BinEntry::Item(i) = e {
                 ids.push(*i);
@@ -810,7 +812,7 @@ fn list_bin(app: &mut FilmcraftApp, ui: &mut egui::Ui, bin: &Bin, depth: usize, 
     let (bins, items) = pp::bin_children(&app.session.project, bin, &app.session.prefs.project_panel.view.sort);
     for bid in bins {
         let Some(b) = app.session.project.root.find_bin(bid).cloned() else { continue };
-        let open = app.ui.expanded_bins.contains(&b.id.0) || !filter.is_empty();
+        let open = app.ui.expanded_bins.contains(&b.id.0) || app.ui.project_panel.is_filtering(filter);
         let (r, resp) = ui.allocate_exact_size(vec2(lc.width, lc.row_h), Sense::click_and_drag());
         let selected = app.ui.project_panel.selected_bin == Some(b.id.0);
         if selected {
@@ -1123,7 +1125,7 @@ pub fn icon_view(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, v: &View
     let th_h = size * 9.0 / 16.0;
     let cell = vec2(size + 20.0, th_h + 34.0);
     let ids = icon_order(app, &bin, filter);
-    let bins: Vec<Bin> = if filter.is_empty() {
+    let bins: Vec<Bin> = if !app.ui.project_panel.is_filtering(filter) {
         bin.children.iter().filter_map(|e| if let BinEntry::Bin(b) = e { Some(b.clone()) } else { None }).collect()
     } else {
         Vec::new()
